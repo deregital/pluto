@@ -26,7 +26,7 @@ export default async function CalendarPage({
   const mode: CalendarMode = params?.mode === "weekend" ? "weekend" : "month";
   const showTests = params?.pruebas === "1";
   const range = getCalendarRange({ mode, date: params?.date });
-  const { nights, failures, instances, hiddenTests } = await getCalendarNights({
+  const { nights, failures, instances } = await getCalendarNights({
     firstDay: range.firstDay,
     lastDay: range.lastDay,
     includeTests: showTests,
@@ -37,7 +37,6 @@ export default async function CalendarPage({
       nights={nights}
       failures={failures}
       instances={instances}
-      hiddenTests={hiddenTests}
       mode={mode}
       showTests={showTests}
       range={{

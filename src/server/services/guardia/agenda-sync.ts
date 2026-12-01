@@ -70,11 +70,11 @@ type AgendaTenant = InstanceAgenda["tenants"][number];
 type AgendaEvent = AgendaTenant["events"][number];
 
 
-/** "a las 23:30 (antes, a las 23:00)", con el día sólo si cambió. */
+/** "23:30 (era 23:00)", con el día sólo si cambió. */
 function moved(after: Date, before: Date) {
   return formatDay(after) === formatDay(before)
-    ? `a las ${formatTime(after)} (antes, a las ${formatTime(before)})`
-    : `el ${formatDay(after)} a las ${formatTime(after)} (antes, el ${formatDay(before)} a las ${formatTime(before)})`;
+    ? `${formatTime(after)} (era ${formatTime(before)})`
+    : `${formatDay(after)} ${formatTime(after)} (era ${formatDay(before)} ${formatTime(before)})`;
 }
 
 function describeEventChange(
@@ -91,17 +91,13 @@ function describeEventChange(
     changes.push(`termina ${moved(endsAt, before.endsAt)}`);
   }
   if (before.name !== after.name) {
-    changes.push(`se llama "${after.name}" (antes, "${before.name}")`);
+    changes.push(`nombre "${after.name}"`);
   }
   if ((before.locationName ?? "") !== (after.locationName ?? "")) {
-    changes.push(
-      `el lugar es ${after.locationName ?? "ninguno"} (antes, ${before.locationName ?? "ninguno"})`,
-    );
+    changes.push(`lugar ${after.locationName ?? "sin lugar"}`);
   }
   if (before.isActive !== after.isActive) {
-    changes.push(
-      after.isActive ? "se publicó en la ticketera" : "dejó de estar publicado",
-    );
+    changes.push(after.isActive ? "publicado" : "despublicado");
   }
   return changes;
 }
@@ -218,10 +214,10 @@ export async function storeTenantEvents(
       severity: group.live ? "warning" : "info",
       title: group.live
         ? `Editaron ${subject} con la puerta abierta`
-        : `Editaron ${subject} de esta noche`,
+        : `Editaron ${subject}`,
       detail:
         many && same
-          ? `Todos: ${texts[0]}.`
+          ? `${texts[0][0].toUpperCase()}${texts[0].slice(1)}.`
           : `${group.items.map((item, index) => `${item.name}: ${texts[index]}`).join(". ")}.`,
       instanceId: instance.id,
       nightKey: key,
@@ -315,9 +311,9 @@ async function storeAgenda(
           rule: "deploy",
           severity: live ? "warning" : "info",
           title: live
-            ? `Salió una versión nueva de ${instance.name} con la puerta abierta`
-            : `Salió una versión nueva de ${instance.name} antes de la noche`,
-          detail: `${sha ? `Commit ${sha}${version.commitRef ? ` (${version.commitRef})` : ""}. ` : ""}Si algo empieza a fallar en la puerta, el deploy anterior está en Vercel para volver atrás.`,
+            ? `Deploy en ${instance.name} con la puerta abierta`
+            : `Deploy en ${instance.name}`,
+          detail: sha ? `Commit ${sha}.` : null,
           instanceId: instance.id,
           nightKey: null,
         });

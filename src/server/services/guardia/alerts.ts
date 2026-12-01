@@ -12,7 +12,7 @@ import {
 } from "drizzle-orm";
 
 import type { Finding, Severity } from "@/lib/guardia-rules";
-import { formatAgo, formatTime } from "@/lib/time";
+import { formatTime } from "@/lib/time";
 import { getDb } from "@/server/db";
 import { guardiaAlerts } from "@/server/db/schema";
 import { nightHref } from "@/server/services/guardia/nights-store";
@@ -110,9 +110,7 @@ export type FeedItem = {
   open: boolean;
   /** "23:52", cuándo se vio por primera vez. */
   timeLabel: string;
-  /** "hace 5 min". */
-  sinceLabel: string;
-  /** "Se resolvió a las 00:10". */
+  /** "Resuelto 00:10". */
   resolvedLabel: string | null;
 };
 
@@ -154,9 +152,8 @@ export async function getFeed(
     nightHref: row.nightKey ? nightHref(row.nightKey) : null,
     open: row.kind === "alert" && row.resolvedAt === null,
     timeLabel: formatTime(row.firstSeenAt),
-    sinceLabel: formatAgo(row.firstSeenAt, now),
     resolvedLabel: row.resolvedAt
-      ? `Se resolvió a las ${formatTime(row.resolvedAt)}`
+      ? `Resuelto ${formatTime(row.resolvedAt)}`
       : null,
   }));
 }

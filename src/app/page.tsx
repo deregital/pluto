@@ -30,14 +30,9 @@ export default async function Home() {
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 pb-10 pt-24">
-      <header>
-        <h1 className="text-3xl font-semibold tracking-tight">
-          {firstName ? `Hola, ${firstName}` : "Hola"}
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          ¿Qué querés ver?
-        </p>
-      </header>
+      <h1 className="text-3xl font-semibold tracking-tight">
+        {firstName ? `Hola, ${firstName}` : "Hola"}
+      </h1>
 
       <ul className="grid gap-3 md:grid-cols-3">
         {SECTIONS.map(({ href, title, description, icon: Icon }) => {
@@ -69,9 +64,7 @@ export default async function Home() {
                     {alerts > 0 && (
                       <p className="flex items-center gap-1.5 font-medium text-destructive">
                         <AlertTriangle className="size-4 shrink-0" aria-hidden />
-                        {alerts === 1
-                          ? "1 aviso pide atención"
-                          : `${alerts} avisos piden atención`}
+                        {alerts === 1 ? "1 aviso abierto" : `${alerts} avisos abiertos`}
                       </p>
                     )}
                     {hint && <p className="break-words">{hint}</p>}

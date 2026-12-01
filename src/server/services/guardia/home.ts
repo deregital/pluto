@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, lte } from "drizzle-orm";
 
-import { formatIn, formatTime } from "@/lib/time";
+import { formatTime } from "@/lib/time";
 import { getDb } from "@/server/db";
 import { agendaEvents, instances, tenants } from "@/server/db/schema";
 import { countOpenAlerts } from "@/server/services/guardia/alerts";
@@ -66,10 +66,10 @@ export async function getHomeSummary(now = new Date()): Promise<HomeSummary> {
   const next = nights.find((night) => night.state === "upcoming");
   const guardia =
     live.length > 0
-      ? `${live.length === 1 ? "1 noche en curso" : `${live.length} noches en curso`}: ${live.map((night) => night.tenantName).join(", ")}`
+      ? `En curso: ${live.map((night) => night.tenantName).join(", ")}`
       : next
-        ? `Próxima: ${next.tenantName}, ${formatIn(next.startsAt, now)} (${formatTime(next.startsAt)})`
-        : "Sin noches en las próximas 18 horas";
+        ? `Próxima: ${next.tenantName} a las ${formatTime(next.startsAt)}`
+        : null;
 
   const total = instanceRows.length;
   const realOnes = total - tests.filter((id) => instanceRows.some((row) => row.id === id)).length;
@@ -79,6 +79,6 @@ export async function getHomeSummary(now = new Date()): Promise<HomeSummary> {
     instances:
       total === 0
         ? null
-        : `${realOnes === 1 ? "1 instancia" : `${realOnes} instancias`} vigiladas${realOnes < total ? ` y ${total - realOnes} de prueba` : ""}`,
+        : `${realOnes === 1 ? "1 instancia" : `${realOnes} instancias`}${realOnes < total ? ` y ${total - realOnes} de prueba` : ""}`,
   };
 }

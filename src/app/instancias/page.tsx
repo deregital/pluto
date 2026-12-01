@@ -30,15 +30,7 @@ export default async function InstancesPage() {
   return (
     <main className="container mx-auto mb-4 mt-20 flex flex-col items-center justify-center gap-4 px-4">
       <header className="flex w-full flex-col gap-3 sm:flex-row sm:items-end sm:justify-between lg:w-3/5">
-        <div className="min-w-0">
-          <h1 className="text-3xl font-semibold tracking-tight">
-            Administración de instancias
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Las de prueba no cuentan en el calendario ni en la guardia, salvo
-            que se pida verlas.
-          </p>
-        </div>
+        <h1 className="text-3xl font-semibold tracking-tight">Instancias</h1>
         <CreateProjectModal />
       </header>
       <Card className="w-full lg:w-3/5">

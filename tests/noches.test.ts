@@ -196,7 +196,6 @@ describe("projectNight", () => {
     assert.ok(projection.pace.delta > 0.05, "viene mejor que las otras");
     // El ritmo empuja, pero el central no pasa el techo de las otras noches.
     assert.ok(projection.expected.mid <= projection.expected.high);
-    assert.equal(projection.rhythmAbove, true);
     // A esta altura la mitad del público ya suele estar adentro: esa hora ya
     // pasó y no se muestra; la de los últimos ingresos, sí.
     assert.equal(projection.halfInside, null);
@@ -257,7 +256,7 @@ describe("las reglas de la guardia", () => {
       (item) => item.rule === "puerta-quieta",
     );
     assert.equal(finding?.severity, "critical");
-    assert.match(finding?.detail ?? "", /faltan 760/);
+    assert.equal(finding?.detail, "Nadie entra desde las 00:29 y faltan 760.");
   });
 
   it("no avisa cuando la noche se apaga sola de a poco", () => {
@@ -277,7 +276,6 @@ describe("las reglas de la guardia", () => {
         attendance: { low: 0.5, mid: 0.55, high: 0.6 },
         expected: { low: 500, mid: 600, high: 600 },
         pace: null,
-        rhythmAbove: false,
         halfInside: null,
         lastEntries: null,
       },
@@ -308,7 +306,7 @@ describe("las reglas de la guardia", () => {
     }
     assert.match(
       notices.find((item) => item.rule === "cierre")?.title ?? "",
-      /entraron 600 de 1\.000/,
+      /: 600 de 1\.000 \(60 %\)$/,
     );
   });
 

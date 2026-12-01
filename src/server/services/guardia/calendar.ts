@@ -262,12 +262,5 @@ export async function getCalendarNights({
       isTest: isTest(instance.id),
     }));
 
-  return {
-    nights,
-    failures,
-    instances: legend,
-    hiddenTests: includeTests
-      ? 0
-      : guardiaInstances.filter((instance) => isTest(instance.id)).length,
-  };
+  return { nights, failures, instances: legend };
 }

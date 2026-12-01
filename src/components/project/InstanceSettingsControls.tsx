@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, FlaskConical, Palette } from "lucide-react";
+import { Check, FlaskConical } from "lucide-react";
 import { useOptimistic, useState, useTransition } from "react";
 
 import { updateInstanceSettingsAction } from "@/app/actions/guardia";
@@ -48,7 +48,7 @@ export default function InstanceSettingsControls({
       try {
         await updateInstanceSettingsAction(instanceId, patch);
       } catch {
-        setError("No se pudo guardar. Probá de nuevo.");
+        setError("No se pudo guardar.");
       }
     });
   }
@@ -75,14 +75,10 @@ export default function InstanceSettingsControls({
                 className="size-3 rounded-full"
                 style={{ backgroundColor: colorHex(state.color) }}
               />
-              <Palette aria-hidden />
               {label ?? "Color"}
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-auto max-w-[calc(100vw-2rem)] p-3">
-            <p className="mb-2 text-sm font-medium">
-              Color en el calendario y la guardia
-            </p>
             <div className="grid grid-cols-4 gap-2">
               {INSTANCE_COLORS.map((item) => {
                 const selected = item.id === state.color;
@@ -121,7 +117,7 @@ export default function InstanceSettingsControls({
           onClick={() => save({ isTest: !state.isTest })}
         >
           <FlaskConical aria-hidden />
-          {state.isTest ? "De prueba" : "Marcar de prueba"}
+          Prueba
         </Button>
       </div>
       {error && (

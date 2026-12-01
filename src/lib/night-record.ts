@@ -300,8 +300,6 @@ export type NightProjection = {
     others: number;
     delta: number;
   } | null;
-  /** El ritmo de hoy empuja por arriba del techo de las otras noches. */
-  rhythmAbove: boolean;
   /** Cuándo llegaría la mitad del público, según las otras noches. */
   halfInside: { from: Date; to: Date } | null;
   /** Cuándo serían los últimos ingresos, según las otras noches. */
@@ -341,7 +339,6 @@ export function projectNight(
 
   let pace: NightProjection["pace"] = null;
   let central = valid * attendance.mid;
-  let rhythmAbove = false;
   const halfAfter: number[] = [];
   const lastAfter: number[] = [];
 
@@ -379,7 +376,6 @@ export function projectNight(
     const typicalProgress = median(progress);
     if (minutesOpen >= 15 && typicalProgress >= 0.15) {
       const byRhythm = entered / Math.min(1, typicalProgress);
-      rhythmAbove = byRhythm > valid * attendance.high * 1.02;
       central = Math.min(
         valid * attendance.high,
         Math.max(valid * attendance.low, byRhythm),
@@ -407,7 +403,6 @@ export function projectNight(
       high: Math.max(entered, Math.round(valid * attendance.high)),
     },
     pace,
-    rhythmAbove,
     halfInside: range(halfAfter),
     lastEntries: range(lastAfter),
   };

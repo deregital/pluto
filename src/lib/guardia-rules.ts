@@ -113,11 +113,7 @@ function stoppedDoor(night: RuleNight, record: NightRecord, now: Date) {
     }
   }
 
-  return {
-    quietMinutes,
-    perMinute: Math.round((before / 15) * 10) / 10,
-    lastEntry,
-  };
+  return { lastEntry };
 }
 
 export function evaluateNight(
@@ -144,8 +140,8 @@ export function evaluateNight(
           ? `No llegan las métricas de ${night.tenantName}`
           : `Faltan métricas de ${night.tenantName}`,
         all
-          ? "La instalación no responde: la guardia no ve la puerta de esta noche."
-          : `${n(night.failedEvents)} de ${n(night.eventCount)} eventos no responden; los números de la noche están incompletos.`,
+          ? "La instalación no responde."
+          : `${n(night.failedEvents)} de ${n(night.eventCount)} eventos no responden.`,
       ),
     );
   }
@@ -158,7 +154,7 @@ export function evaluateNight(
         "evento-fuera-de-agenda",
         "warning",
         `Un evento de ${night.tenantName} salió de la agenda`,
-        `${night.goneEvents.join(", ")}: lo borraron, lo desactivaron o le cambiaron la fecha.`,
+        `${night.goneEvents.join(", ")}: borrado o con otra fecha.`,
       ),
     );
   }
@@ -171,7 +167,7 @@ export function evaluateNight(
         "fecha-de-fin",
         "warning",
         `Revisá la fecha de fin en ${night.tenantName}`,
-        `${night.suspiciousEnds.join(", ")} termina más de 24 horas después de empezar: casi siempre es un mes mal cargado.`,
+        `${night.suspiciousEnds.join(", ")} termina más de 24 h después de empezar.`,
       ),
     );
   }
@@ -184,15 +180,11 @@ export function evaluateNight(
         "abre-pronto",
         `${night.tenantName} abre ${formatIn(night.startsAt, now)}`,
         [
-          record
-            ? `${n(record.tickets.valid)} entradas en ${n(night.eventCount)} ${night.eventCount === 1 ? "evento" : "eventos"}.`
-            : null,
-          ready
-            ? "Todo responde."
-            : "Hay algo para mirar antes de abrir: revisá los avisos de esta noche.",
+          record ? `${n(record.tickets.valid)} entradas.` : null,
+          ready ? null : "Hay avisos abiertos.",
         ]
           .filter(Boolean)
-          .join(" "),
+          .join(" ") || null,
       ),
     );
   }
@@ -211,7 +203,7 @@ export function evaluateNight(
           "nadie-entro",
           "warning",
           `Todavía no entró nadie a ${night.tenantName}`,
-          `Empezó hace ${formatDuration(sinceStart)} y hay ${n(valid)} entradas. Si la puerta ya abrió, puede ser un celular sin señal o en otro evento.`,
+          `Empezó hace ${formatDuration(sinceStart)}.`,
         ),
       );
     }
@@ -227,7 +219,7 @@ export function evaluateNight(
           "puerta-quieta",
           "critical",
           `Se frenó la puerta de ${night.tenantName}`,
-          `Hace ${formatDuration(stopped.quietMinutes)} que no entra nadie (el último, a las ${formatTime(stopped.lastEntry)}) y faltan ${n(pending)} (${percent(pending, valid)} %). Antes entraban ${String(stopped.perMinute).replace(".", ",")} por minuto. Puede ser el fin de la fila o la puerta sin señal: confirmalo con alguien en la puerta.`,
+          `Nadie entra desde las ${formatTime(stopped.lastEntry)} y faltan ${n(pending)}.`,
         ),
       );
     }
@@ -239,8 +231,8 @@ export function evaluateNight(
       notice(
         night,
         "abrio-la-puerta",
-        `Abrió la puerta de ${night.tenantName}`,
-        `Empezó a entrar gente a las ${formatTime(opened)}.`,
+        `Abrió la puerta de ${night.tenantName} a las ${formatTime(opened)}`,
+        null,
       ),
     );
   }
@@ -261,8 +253,8 @@ export function evaluateNight(
       notice(
         night,
         "mitad-de-las-entradas",
-        `Ya entró la mitad de las entradas de ${night.tenantName}`,
-        `${n(entered)} de ${n(valid)}${half ? `; la mitad llegó a las ${formatTime(new Date(half))}` : ""}.`,
+        `Entró la mitad de las entradas de ${night.tenantName}${half ? ` a las ${formatTime(new Date(half))}` : ""}`,
+        null,
       ),
     );
   }
@@ -272,30 +264,19 @@ export function evaluateNight(
       notice(
         night,
         "fuera-de-hora",
-        `Hay escaneos fuera de horario en ${night.tenantName}`,
-        `${n(record.tickets.scannedOutsideWindow)} entradas se escanearon fuera del horario de la noche: no cuentan como ingresos. Suele ser alguien probando el escáner antes.`,
+        `${n(record.tickets.scannedOutsideWindow)} escaneos fuera de horario en ${night.tenantName}`,
+        "No cuentan como ingresos.",
       ),
     );
   }
 
   if (night.closed) {
-    const peak = bestWindow(record.entriesPerMinute, 15);
     findings.push(
       notice(
         night,
         "cierre",
-        `Cerró ${night.tenantName}: entraron ${n(entered)} de ${n(valid)}`,
-        [
-          `Asistencia ${percent(entered, valid)} %.`,
-          peak && peak.entries > 0
-            ? `El mejor cuarto de hora fue desde las ${formatTime(peak.startsAt)}, con ${n(peak.entries)}.`
-            : null,
-          record.lastEntryAt
-            ? `El último entró a las ${formatTime(new Date(record.lastEntryAt))}.`
-            : null,
-        ]
-          .filter(Boolean)
-          .join(" "),
+        `Cerró ${night.tenantName}: ${n(entered)} de ${n(valid)} (${percent(entered, valid)} %)`,
+        null,
       ),
     );
   }

@@ -148,7 +148,6 @@ export type BoardNight = Omit<TonightNight, "record"> & {
 export type BoardInstance = {
   id: string;
   name: string;
-  modeLabel: string;
   versionLabel: string;
   lastSyncLabel: string;
   error: string | null;
@@ -159,19 +158,15 @@ export type BoardInstance = {
 export type TonightBoard = {
   generatedAtLabel: string;
   showTests: boolean;
-  /** Noches de instalaciones de prueba que no se muestran. */
-  hiddenTests: number;
   agenda: {
     lastRunLabel: string | null;
     failures: { name: string; error: string }[];
   };
   totals: {
     live: number;
-    upcoming: number;
     entered: number;
     pending: number;
     last10Minutes: number;
-    openAlerts: number;
   };
   nights: BoardNight[];
   feed: FeedItem[];
@@ -546,12 +541,6 @@ export function findingsForNight(
   );
 }
 
-function modeLabel(mode: string | null) {
-  if (mode === "multi") return "Varias productoras";
-  if (mode === "single") return "Una productora";
-  return "Sin dato";
-}
-
 export async function getTonightBoard(
   now = new Date(),
   options: { showTests?: boolean } = {},
@@ -700,9 +689,6 @@ export async function getTonightBoard(
   return {
     generatedAtLabel: formatClock(now),
     showTests,
-    hiddenTests: showTests
-      ? 0
-      : boardNights.filter((night) => night.isTest).length,
     agenda: {
       lastRunLabel: lastRun ? formatAgo(lastRun.startedAt, now) : null,
       failures: (lastRun?.failures ?? [])
@@ -711,7 +697,6 @@ export async function getTonightBoard(
     },
     totals: {
       live: live.length,
-      upcoming: counted.filter((night) => night.state === "upcoming").length,
       entered: live.reduce(
         (total, night) => total + (night.metrics?.entered ?? 0),
         0,
@@ -724,8 +709,6 @@ export async function getTonightBoard(
         (total, night) => total + (night.metrics?.last10Minutes ?? 0),
         0,
       ),
-      openAlerts: feed.filter((item) => item.open && !isTest(item.instanceId))
-        .length,
     },
     nights: boardNights.filter((night) => showTests || !night.isTest),
     feed: visibleFeed,
@@ -734,7 +717,6 @@ export async function getTonightBoard(
       .map((row) => ({
         id: row.id,
         name: row.name,
-        modeLabel: modeLabel(row.mode),
         versionLabel: versionLabel(row),
         lastSyncLabel: formatAgo(row.lastSyncedAt, now),
         error: row.lastError,

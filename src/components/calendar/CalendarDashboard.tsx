@@ -8,16 +8,13 @@ import {
 } from "date-fns";
 import { es } from "date-fns/locale";
 import {
-  CalendarDays,
   ChevronLeft,
   ChevronRight,
   FlaskConical,
-  RefreshCw,
   Search,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 
 import { ColorDot, TestBadge } from "@/components/guardia/GuardiaBoard";
 import { Button } from "@/components/ui/button";
@@ -35,13 +32,20 @@ const money = new Intl.NumberFormat("es-AR", {
   currency: "ARS",
   maximumFractionDigits: 0,
 });
+const compactMoney = new Intl.NumberFormat("es-AR", {
+  style: "currency",
+  currency: "ARS",
+  notation: "compact",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 1,
+});
 const numberFormat = new Intl.NumberFormat("es-AR");
 const n = (value: number) => numberFormat.format(value);
 
 const STATE_LABEL = {
   live: "En curso",
   upcoming: "Próxima",
-  ended: "Terminó",
+  ended: "—",
 } as const;
 
 function normalize(value: string) {
@@ -69,7 +73,7 @@ function NightPill({ night }: { night: CalendarNight }) {
   return (
     <Link
       href={night.href}
-      className="block min-w-0 rounded-md border border-l-[3px] bg-background p-2 text-xs transition-colors hover:bg-accent"
+      className="flex min-w-0 flex-col gap-0.5 rounded-md border border-l-[3px] bg-background p-2 text-xs transition-colors hover:bg-accent"
       style={{ borderLeftColor: night.colorHex || undefined }}
       title={`${night.tenantName} · ${night.instanceName}`}
     >
@@ -81,28 +85,21 @@ function NightPill({ night }: { night: CalendarNight }) {
           {night.timeLabel}
         </span>
       </div>
-      <p className="mt-0.5 truncate text-muted-foreground">
+      <p className="truncate text-muted-foreground">
         {night.eventCount > 1
           ? `${n(night.eventCount)} eventos`
           : night.eventNames[0]}
         {night.locationName && <> · {night.locationName}</>}
       </p>
       {stats && (
-        <p className="mt-1 tabular-nums text-muted-foreground">
+        <p className="tabular-nums text-muted-foreground">
           {night.state === "ended"
-            ? `${n(stats.entered)} de ${n(stats.valid)} entraron`
+            ? `${n(stats.entered)} de ${n(stats.valid)}`
             : `${n(stats.valid)} entradas`}
           {stats.raised > 0 && <> · {money.format(stats.raised)}</>}
         </p>
       )}
-      {night.state === "live" && (
-        <p className="mt-1 font-medium text-foreground">En curso</p>
-      )}
-      {night.isTest && (
-        <span className="mt-1 inline-block">
-          <TestBadge />
-        </span>
-      )}
+      {night.isTest && <TestBadge />}
     </Link>
   );
 }
@@ -111,7 +108,6 @@ export default function CalendarDashboard({
   nights,
   failures,
   instances,
-  hiddenTests,
   mode,
   range,
   showTests,
@@ -119,7 +115,6 @@ export default function CalendarDashboard({
   nights: CalendarNight[];
   failures: CalendarFailure[];
   instances: CalendarInstance[];
-  hiddenTests: number;
   mode: CalendarMode;
   range: {
     firstDay: string;
@@ -132,8 +127,6 @@ export default function CalendarDashboard({
   };
   showTests: boolean;
 }) {
-  const router = useRouter();
-  const [refreshing, startRefresh] = useTransition();
   const [query, setQuery] = useState("");
   const [selectedInstance, setSelectedInstance] = useState("all");
 
@@ -190,19 +183,8 @@ export default function CalendarDashboard({
 
   return (
     <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 pb-10 pt-24">
-      <header className="flex flex-col gap-4 border-b pb-5 lg:flex-row lg:items-end lg:justify-between">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CalendarDays className="size-4" aria-hidden />
-            <span>Todas las productoras</span>
-          </div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">
-            Calendario de eventos
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Una noche por productora y día, con el color de su instancia.
-          </p>
-        </div>
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="text-3xl font-semibold tracking-tight">Calendario</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant={mode === "month" ? "default" : "outline"}>
@@ -217,49 +199,34 @@ export default function CalendarDashboard({
               Fin de semana
             </Link>
           </Button>
-          <Button asChild variant="outline">
+          <Button asChild variant={showTests ? "secondary" : "outline"}>
             <Link
               href={buildHref({ mode, date: range.date, tests: !showTests })}
               aria-pressed={showTests}
             >
               <FlaskConical aria-hidden />
-              {showTests ? "Esconder pruebas" : "Ver pruebas"}
+              Pruebas
             </Link>
           </Button>
-          <Button
-            variant="outline"
-            onClick={() => startRefresh(() => router.refresh())}
-            disabled={refreshing}
-          >
-            <RefreshCw className={refreshing ? "animate-spin" : undefined} />
-            Actualizar
-          </Button>
+
         </div>
       </header>
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Total label="Noches" value={n(totals.nights)} />
         <Total label="Entradas" value={n(totals.valid)} />
+        <Total label="Ingresaron" value={n(totals.entered)} />
         <Total
-          label="Ingresaron"
-          value={n(totals.entered)}
-          hint="En las que ya terminaron"
+          label="Recaudación"
+          value={compactMoney.format(totals.raised)}
+          title={money.format(totals.raised)}
         />
-        <Total label="Recaudación" value={money.format(totals.raised)} />
       </section>
-      {showTests && (
-        <p className="-mt-2 text-xs text-muted-foreground">
-          Las noches de prueba se ven pero no suman en los totales.
-        </p>
-      )}
-
       {failures.length > 0 && (
-        <section className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-          No pudimos leer {failures.length === 1 ? "1 instancia" : `${failures.length} instancias`}:{" "}
-          {failures
-            .map((failure) => `${failure.instanceName} (${failure.message})`)
-            .join("; ")}
-        </section>
+        <p className="text-sm text-destructive">
+          No se pudo leer{" "}
+          {failures.map((failure) => failure.instanceName).join(", ")}.
+        </p>
       )}
 
       <section className="flex flex-col gap-3 rounded-md border bg-card p-3 lg:flex-row lg:items-center lg:justify-between">
@@ -272,10 +239,9 @@ export default function CalendarDashboard({
               <ChevronLeft />
             </Link>
           </Button>
-          <div className="w-full max-w-48 flex-1 text-center">
-            <p className="text-sm text-muted-foreground">Período</p>
-            <p className="font-medium capitalize">{range.label}</p>
-          </div>
+          <p className="w-full max-w-48 flex-1 text-center font-medium first-letter:uppercase">
+            {range.label}
+          </p>
           <Button asChild variant="outline" size="icon">
             <Link
               aria-label="Período siguiente"
@@ -331,28 +297,13 @@ export default function CalendarDashboard({
               )}
             </li>
           ))}
-          {hiddenTests > 0 && (
-            <li className="text-muted-foreground">
-              <Link
-                href={buildHref({ mode, date: range.date, tests: true })}
-                className="underline-offset-4 hover:underline"
-              >
-                {hiddenTests === 1
-                  ? "1 de prueba escondida"
-                  : `${hiddenTests} de prueba escondidas`}
-              </Link>
-            </li>
-          )}
         </ul>
       )}
 
       {filtered.length === 0 ? (
-        <section className="rounded-md border border-dashed p-10 text-center">
-          <p className="text-lg font-medium">No hay noches para mostrar</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Probá con otro período, instancia o búsqueda.
-          </p>
-        </section>
+        <p className="rounded-md border border-dashed p-10 text-center text-sm text-muted-foreground">
+          No hay noches en este período.
+        </p>
       ) : (
         <>
           {/* En el celular, sólo los días con noches, uno abajo del otro. */}
@@ -420,71 +371,61 @@ export default function CalendarDashboard({
         </>
       )}
 
-      <section className="min-w-0 rounded-md border bg-card p-4">
-        <h2 className="text-lg font-semibold">Noches del período</h2>
-        <div className="-mx-4 mt-3 overflow-x-auto px-4">
-          <table className="w-full min-w-[48rem] text-left text-sm">
-            <thead className="border-b text-muted-foreground">
-              <tr>
-                <th className="py-2 pr-4 font-medium">Noche</th>
-                <th className="py-2 pr-4 font-medium">Productora</th>
-                <th className="py-2 pr-4 font-medium">Instancia</th>
-                <th className="py-2 pr-4 font-medium">Lugar</th>
-                <th className="py-2 pr-4 text-right font-medium">Eventos</th>
-                <th className="py-2 pr-4 text-right font-medium">Entradas</th>
-                <th className="py-2 pr-4 text-right font-medium">Ingresaron</th>
-                <th className="py-2 text-right font-medium">Recaudado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((night) => (
-                <tr key={`${night.key}-row`} className="border-b last:border-0">
-                  <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">
-                    <Link
-                      href={night.href}
-                      className="underline-offset-4 hover:underline"
-                    >
-                      {format(parseISO(night.nightDate), "EEE d/M", {
-                        locale: es,
-                      })}{" "}
-                      {night.timeLabel}
-                    </Link>
-                  </td>
-                  <td className="py-2.5 pr-4 font-medium">
-                    {night.tenantName}
-                    {night.isTest && (
-                      <span className="ml-2 text-xs font-normal text-muted-foreground">
-                        (prueba)
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-2.5 pr-4">
-                    <span className="inline-flex items-center gap-1.5">
-                      <ColorDot color={night.colorHex} />
-                      {night.instanceName}
-                    </span>
-                  </td>
-                  <td className="py-2.5 pr-4">{night.locationName ?? "—"}</td>
-                  <td className="py-2.5 pr-4 text-right tabular-nums">
-                    {n(night.eventCount)}
-                  </td>
-                  <td className="py-2.5 pr-4 text-right tabular-nums">
-                    {night.stats ? n(night.stats.valid) : "—"}
-                  </td>
-                  <td className="py-2.5 pr-4 text-right tabular-nums">
-                    {night.stats && night.state === "ended"
-                      ? `${n(night.stats.entered)} · ${Math.round((night.stats.attendance ?? 0) * 100)} %`
-                      : STATE_LABEL[night.state]}
-                  </td>
-                  <td className="py-2.5 text-right tabular-nums">
-                    {night.stats ? money.format(night.stats.raised) : "—"}
-                  </td>
+      {filtered.length > 0 && (
+        <section className="hidden min-w-0 rounded-md border bg-card p-4 md:block">
+          <div className="-mx-4 overflow-x-auto px-4">
+            <table className="w-full min-w-[36rem] text-left text-sm">
+              <thead className="border-b text-muted-foreground">
+                <tr>
+                  <th className="py-2 pr-4 font-medium">Noche</th>
+                  <th className="py-2 pr-4 font-medium">Productora</th>
+                  <th className="py-2 pr-4 font-medium">Lugar</th>
+                  <th className="py-2 pr-4 text-right font-medium">Entradas</th>
+                  <th className="py-2 pr-4 text-right font-medium">
+                    Ingresaron
+                  </th>
+                  <th className="py-2 text-right font-medium">Recaudado</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+              <tbody>
+                {filtered.map((night) => (
+                  <tr key={`${night.key}-row`} className="border-b last:border-0">
+                    <td className="py-2 pr-4 tabular-nums">
+                      <Link
+                        href={night.href}
+                        className="underline-offset-4 hover:underline"
+                      >
+                        {format(parseISO(night.nightDate), "EEE d/M", {
+                          locale: es,
+                        })}{" "}
+                        {night.timeLabel}
+                      </Link>
+                    </td>
+                    <td className="py-2 pr-4">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ColorDot color={night.colorHex} />
+                        {night.tenantName}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-4">{night.locationName ?? "—"}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums">
+                      {night.stats ? n(night.stats.valid) : "—"}
+                    </td>
+                    <td className="py-2 pr-4 text-right tabular-nums">
+                      {night.stats && night.state === "ended"
+                        ? `${n(night.stats.entered)} · ${Math.round((night.stats.attendance ?? 0) * 100)} %`
+                        : STATE_LABEL[night.state]}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">
+                      {night.stats ? money.format(night.stats.raised) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </main>
   );
 }
@@ -492,19 +433,18 @@ export default function CalendarDashboard({
 function Total({
   label,
   value,
-  hint,
+  title,
 }: {
   label: string;
   value: string;
-  hint?: string;
+  title?: string;
 }) {
   return (
-    <div className="min-w-0 rounded-md border bg-card p-4">
+    <div className="min-w-0 rounded-md border bg-card px-4 py-3" title={title}>
       <p className="truncate text-sm text-muted-foreground">{label}</p>
-      <p className="mt-1 break-words text-xl font-semibold tabular-nums sm:text-2xl">
+      <p className="break-words text-xl font-semibold tabular-nums sm:text-2xl">
         {value}
       </p>
-      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
