@@ -5,6 +5,16 @@
       "schedule": "*/5 * * * *",
       "path": "/api/guardia/agenda",
       "requestMethod": "GET"
+    },
+    "guardia-vuelta": {
+      "schedule": "*/2 * * * *",
+      "path": "/api/guardia/vuelta",
+      "requestMethod": "GET"
+    },
+    "guardia-historial": {
+      "schedule": "17 15 * * *",
+      "path": "/api/guardia/historial",
+      "requestMethod": "GET"
     }
   }
 }

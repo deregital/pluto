@@ -1,10 +1,14 @@
 import { redirect } from "next/navigation";
 
-import TonightDashboard from "@/components/tonight/TonightDashboard";
+import GuardiaBoard from "@/components/guardia/GuardiaBoard";
 import { auth } from "@/server/auth";
 import { getTonightBoard } from "@/server/services/guardia/tonight";
 
-export default async function TonightPage() {
+export default async function GuardiaPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ pruebas?: string }>;
+}) {
   const session = await auth();
   if (!session) {
     redirect("/login");
@@ -21,5 +25,10 @@ export default async function TonightPage() {
     );
   }
 
-  return <TonightDashboard board={await getTonightBoard()} />;
+  const { pruebas } = await searchParams;
+  return (
+    <GuardiaBoard
+      board={await getTonightBoard(new Date(), { showTests: pruebas === "1" })}
+    />
+  );
 }

@@ -2,256 +2,263 @@
 
 import {
   eachDayOfInterval,
-  endOfWeek,
   format,
   isSameMonth,
   parseISO,
-  startOfWeek,
 } from "date-fns";
 import { es } from "date-fns/locale";
 import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  MapPin,
+  FlaskConical,
   RefreshCw,
   Search,
-  Ticket,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 
+import { ColorDot, TestBadge } from "@/components/guardia/GuardiaBoard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type CalendarMode } from "@/lib/calendar-ranges";
-import { nightDayOf, nightEnd } from "@/lib/nights";
-import {
-  type PlutoCalendarEvent,
-  type PlutoCalendarFailure,
-} from "@/server/services/pluto-calendar";
+import { cn } from "@/lib/utils";
+import type {
+  CalendarFailure,
+  CalendarInstance,
+  CalendarNight,
+} from "@/server/services/guardia/calendar";
 
-const currencyFormatter = new Intl.NumberFormat("es-AR", {
+const money = new Intl.NumberFormat("es-AR", {
   style: "currency",
   currency: "ARS",
   maximumFractionDigits: 0,
 });
+const numberFormat = new Intl.NumberFormat("es-AR");
+const n = (value: number) => numberFormat.format(value);
 
-const numberFormatter = new Intl.NumberFormat("es-AR");
+const STATE_LABEL = {
+  live: "En curso",
+  upcoming: "Próxima",
+  ended: "Terminó",
+} as const;
 
-function getEventState(event: PlutoCalendarEvent) {
-  const now = new Date();
-  const start = parseISO(event.startingDate);
-  const end = nightEnd(start, parseISO(event.endingDate));
-
-  if (end < now) return "Finalizado";
-  if (start <= now && end >= now) return "En curso";
-  return "Próximo";
+function normalize(value: string) {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
 }
 
-function buildCalendarHref({
+function buildHref({
   mode,
   date,
+  tests,
 }: {
   mode: CalendarMode;
   date: string;
+  tests: boolean;
 }) {
-  return `/calendar?mode=${mode}&date=${date}`;
+  return `/calendario?mode=${mode}&date=${date}${tests ? "&pruebas=1" : ""}`;
 }
 
-function EventPill({ event }: { event: PlutoCalendarEvent }) {
-  const state = getEventState(event);
-  const isFinished = state === "Finalizado";
-
+/** Una noche en el calendario: con la franja del color de su instancia. */
+function NightPill({ night }: { night: CalendarNight }) {
+  const stats = night.stats;
   return (
-    <a
-      href={event.eventUrl}
-      target="_blank"
-      rel="noreferrer"
-      className="block rounded-md border border-border bg-background p-2 text-xs transition-colors hover:bg-accent"
+    <Link
+      href={night.href}
+      className="block min-w-0 rounded-md border border-l-[3px] bg-background p-2 text-xs transition-colors hover:bg-accent"
+      style={{ borderLeftColor: night.colorHex || undefined }}
+      title={`${night.tenantName} · ${night.instanceName}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <p className="font-medium leading-snug text-foreground">{event.name}</p>
-        <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground">
-          {state}
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <p className="min-w-0 break-words font-medium leading-snug text-foreground">
+          {night.tenantName}
+        </p>
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {night.timeLabel}
         </span>
       </div>
-      <p className="mt-1 text-muted-foreground">{event.instanceName}</p>
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-        <span className="inline-flex items-center gap-1">
-          <Clock className="size-3" />
-          {format(parseISO(event.startingDate), "HH:mm")}
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <Ticket className="size-3" />
-          {numberFormatter.format(event.stats.ticketsSold)}
-        </span>
-      </div>
-      <p className="mt-1 truncate text-muted-foreground">
-        {currencyFormatter.format(event.stats.totalRaised)}
+      <p className="mt-0.5 truncate text-muted-foreground">
+        {night.eventCount > 1
+          ? `${n(night.eventCount)} eventos`
+          : night.eventNames[0]}
+        {night.locationName && <> · {night.locationName}</>}
       </p>
-      {isFinished && (
-        <p className="mt-1 text-muted-foreground">
-          {numberFormatter.format(event.stats.ticketsScanned)} escaneados ·{" "}
-          {event.stats.attendanceRate.toFixed(1)}%
+      {stats && (
+        <p className="mt-1 tabular-nums text-muted-foreground">
+          {night.state === "ended"
+            ? `${n(stats.entered)} de ${n(stats.valid)} entraron`
+            : `${n(stats.valid)} entradas`}
+          {stats.raised > 0 && <> · {money.format(stats.raised)}</>}
         </p>
       )}
-    </a>
+      {night.state === "live" && (
+        <p className="mt-1 font-medium text-foreground">En curso</p>
+      )}
+      {night.isTest && (
+        <span className="mt-1 inline-block">
+          <TestBadge />
+        </span>
+      )}
+    </Link>
   );
 }
 
 export default function CalendarDashboard({
-  events,
+  nights,
   failures,
+  instances,
+  hiddenTests,
   mode,
   range,
+  showTests,
 }: {
-  events: PlutoCalendarEvent[];
-  failures: PlutoCalendarFailure[];
+  nights: CalendarNight[];
+  failures: CalendarFailure[];
+  instances: CalendarInstance[];
+  hiddenTests: number;
   mode: CalendarMode;
   range: {
-    from: string;
-    to: string;
+    firstDay: string;
+    lastDay: string;
+    today: string;
     date: string;
     previousDate: string;
     nextDate: string;
     label: string;
   };
+  showTests: boolean;
 }) {
   const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
   const [query, setQuery] = useState("");
   const [selectedInstance, setSelectedInstance] = useState("all");
 
-  const rangeStart = useMemo(() => parseISO(range.from), [range.from]);
-  const rangeEnd = useMemo(() => parseISO(range.to), [range.to]);
-
-  const instances = useMemo(
+  const monthStart = useMemo(() => parseISO(range.date), [range.date]);
+  const days = useMemo(
     () =>
-      Array.from(new Set(events.map((event) => event.instanceName))).sort(
-        (a, b) => a.localeCompare(b),
-      ),
-    [events],
+      eachDayOfInterval({
+        start: parseISO(range.firstDay),
+        end: parseISO(range.lastDay),
+      }).map((day) => ({ day, key: format(day, "yyyy-MM-dd") })),
+    [range.firstDay, range.lastDay],
   );
 
-  const filteredEvents = useMemo(() => {
-    const normalizedQuery = query
-      .trim()
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "");
-
-    return events.filter((event) => {
-      const matchesInstance =
-        selectedInstance === "all" || event.instanceName === selectedInstance;
-      if (!matchesInstance) return false;
-
-      if (!normalizedQuery) return true;
-
-      const searchable = `${event.name} ${event.instanceName} ${event.locationName}`
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "");
-
-      return searchable.includes(normalizedQuery);
+  const filtered = useMemo(() => {
+    const wanted = normalize(query.trim());
+    return nights.filter((night) => {
+      if (selectedInstance !== "all" && night.instanceId !== selectedInstance) {
+        return false;
+      }
+      if (!wanted) return true;
+      return normalize(
+        `${night.tenantName} ${night.instanceName} ${night.locationName ?? ""} ${night.eventNames.join(" ")}`,
+      ).includes(wanted);
     });
-  }, [events, query, selectedInstance]);
+  }, [nights, query, selectedInstance]);
 
-  const days = useMemo(() => {
-    const start =
-      mode === "month"
-        ? startOfWeek(rangeStart, { weekStartsOn: 1 })
-        : rangeStart;
-    const end =
-      mode === "month" ? endOfWeek(rangeEnd, { weekStartsOn: 1 }) : rangeEnd;
+  const byDay = useMemo(() => {
+    const map = new Map<string, CalendarNight[]>();
+    for (const night of filtered) {
+      map.set(night.nightDate, [...(map.get(night.nightDate) ?? []), night]);
+    }
+    return map;
+  }, [filtered]);
 
-    return eachDayOfInterval({ start, end });
-  }, [mode, rangeEnd, rangeStart]);
-
+  // Las de prueba se ven si se piden, pero nunca suman.
   const totals = useMemo(
     () =>
-      filteredEvents.reduce(
-        (acc, event) => {
-          acc.events++;
-          acc.sold += event.stats.ticketsSold;
-          acc.raised += event.stats.totalRaised;
-          acc.scanned += event.stats.ticketsScanned;
-          return acc;
-        },
-        { events: 0, sold: 0, raised: 0, scanned: 0 },
-      ),
-    [filteredEvents],
+      filtered
+        .filter((night) => !night.isTest)
+        .reduce(
+          (acc, night) => {
+            acc.nights++;
+            acc.valid += night.stats?.valid ?? 0;
+            acc.raised += night.stats?.raised ?? 0;
+            if (night.state === "ended") acc.entered += night.stats?.entered ?? 0;
+            return acc;
+          },
+          { nights: 0, valid: 0, entered: 0, raised: 0 },
+        ),
+    [filtered],
   );
 
+  const daysWithNights = days.filter(({ key }) => byDay.has(key));
+
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-8">
+    <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 pb-10 pt-24">
       <header className="flex flex-col gap-4 border-b pb-5 lg:flex-row lg:items-end lg:justify-between">
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CalendarDays className="size-4" />
-            <span>Planeta Nocturno</span>
+            <CalendarDays className="size-4" aria-hidden />
+            <span>Todas las productoras</span>
           </div>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">
             Calendario de eventos
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Eventos próximos y métricas consolidadas por cliente.
+            Una noche por productora y día, con el color de su instancia.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant={mode === "month" ? "default" : "outline"}>
-            <Link href={buildCalendarHref({ mode: "month", date: range.date })}>
+            <Link href={buildHref({ mode: "month", date: range.date, tests: showTests })}>
               Mes
             </Link>
           </Button>
-          <Button
-            asChild
-            variant={mode === "weekend" ? "default" : "outline"}
-          >
+          <Button asChild variant={mode === "weekend" ? "default" : "outline"}>
             <Link
-              href={buildCalendarHref({ mode: "weekend", date: range.date })}
+              href={buildHref({ mode: "weekend", date: range.date, tests: showTests })}
             >
               Fin de semana
             </Link>
           </Button>
-          <Button variant="outline" onClick={() => router.refresh()}>
-            <RefreshCw />
+          <Button asChild variant="outline">
+            <Link
+              href={buildHref({ mode, date: range.date, tests: !showTests })}
+              aria-pressed={showTests}
+            >
+              <FlaskConical aria-hidden />
+              {showTests ? "Esconder pruebas" : "Ver pruebas"}
+            </Link>
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => startRefresh(() => router.refresh())}
+            disabled={refreshing}
+          >
+            <RefreshCw className={refreshing ? "animate-spin" : undefined} />
             Actualizar
           </Button>
         </div>
       </header>
 
-      <section className="grid gap-3 md:grid-cols-4">
-        <div className="rounded-md border bg-card p-4">
-          <p className="text-sm text-muted-foreground">Eventos</p>
-          <p className="mt-1 text-2xl font-semibold">{totals.events}</p>
-        </div>
-        <div className="rounded-md border bg-card p-4">
-          <p className="text-sm text-muted-foreground">Tickets vendidos</p>
-          <p className="mt-1 text-2xl font-semibold">
-            {numberFormatter.format(totals.sold)}
-          </p>
-        </div>
-        <div className="rounded-md border bg-card p-4">
-          <p className="text-sm text-muted-foreground">Recaudación</p>
-          <p className="mt-1 text-2xl font-semibold">
-            {currencyFormatter.format(totals.raised)}
-          </p>
-        </div>
-        <div className="rounded-md border bg-card p-4">
-          <p className="text-sm text-muted-foreground">Escaneados</p>
-          <p className="mt-1 text-2xl font-semibold">
-            {numberFormatter.format(totals.scanned)}
-          </p>
-        </div>
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Total label="Noches" value={n(totals.nights)} />
+        <Total label="Entradas" value={n(totals.valid)} />
+        <Total
+          label="Ingresaron"
+          value={n(totals.entered)}
+          hint="En las que ya terminaron"
+        />
+        <Total label="Recaudación" value={money.format(totals.raised)} />
       </section>
+      {showTests && (
+        <p className="-mt-2 text-xs text-muted-foreground">
+          Las noches de prueba se ven pero no suman en los totales.
+        </p>
+      )}
 
       {failures.length > 0 && (
         <section className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-          No pudimos cargar {failures.length} instancia
-          {failures.length === 1 ? "" : "s"}:{" "}
-          {failures.map((failure) => failure.instanceName).join(", ")}.
+          No pudimos leer {failures.length === 1 ? "1 instancia" : `${failures.length} instancias`}:{" "}
+          {failures
+            .map((failure) => `${failure.instanceName} (${failure.message})`)
+            .join("; ")}
         </section>
       )}
 
@@ -259,26 +266,20 @@ export default function CalendarDashboard({
         <div className="flex items-center gap-2">
           <Button asChild variant="outline" size="icon">
             <Link
-              aria-label="Periodo anterior"
-              href={buildCalendarHref({
-                mode,
-                date: range.previousDate,
-              })}
+              aria-label="Período anterior"
+              href={buildHref({ mode, date: range.previousDate, tests: showTests })}
             >
               <ChevronLeft />
             </Link>
           </Button>
-          <div className="min-w-48 text-center">
-            <p className="text-sm text-muted-foreground">Periodo</p>
+          <div className="w-full max-w-48 flex-1 text-center">
+            <p className="text-sm text-muted-foreground">Período</p>
             <p className="font-medium capitalize">{range.label}</p>
           </div>
           <Button asChild variant="outline" size="icon">
             <Link
-              aria-label="Periodo siguiente"
-              href={buildCalendarHref({
-                mode,
-                date: range.nextDate,
-              })}
+              aria-label="Período siguiente"
+              href={buildHref({ mode, date: range.nextDate, tests: showTests })}
             >
               <ChevronRight />
             </Link>
@@ -286,152 +287,197 @@ export default function CalendarDashboard({
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative min-w-64">
+          <div className="relative w-full sm:max-w-72">
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Buscar evento, cliente o lugar"
+              placeholder="Buscar productora, evento o lugar"
+              aria-label="Buscar productora, evento o lugar"
               className="pr-9"
             />
-            <Search className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Search
+              className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
           </div>
           <select
             value={selectedInstance}
-            aria-label="Seleccionar cliente"
+            aria-label="Instancia"
             onChange={(event) => setSelectedInstance(event.target.value)}
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-auto"
           >
-            <option value="all">Todos los clientes</option>
+            <option value="all">Todas las instancias</option>
             {instances.map((instance) => (
-              <option key={instance} value={instance}>
-                {instance}
+              <option key={instance.id} value={instance.id}>
+                {instance.name}
+                {instance.isTest ? " (prueba)" : ""}
               </option>
             ))}
           </select>
         </div>
       </section>
 
-      {filteredEvents.length === 0 ? (
+      {instances.length > 0 && (
+        <ul
+          aria-label="Colores de las instancias"
+          className="flex flex-wrap gap-x-4 gap-y-2 text-sm"
+        >
+          {instances.map((instance) => (
+            <li key={instance.id} className="flex min-w-0 items-center gap-1.5">
+              <ColorDot color={instance.colorHex} />
+              <span className="truncate">{instance.name}</span>
+              {instance.isTest && (
+                <span className="text-xs text-muted-foreground">(prueba)</span>
+              )}
+            </li>
+          ))}
+          {hiddenTests > 0 && (
+            <li className="text-muted-foreground">
+              <Link
+                href={buildHref({ mode, date: range.date, tests: true })}
+                className="underline-offset-4 hover:underline"
+              >
+                {hiddenTests === 1
+                  ? "1 de prueba escondida"
+                  : `${hiddenTests} de prueba escondidas`}
+              </Link>
+            </li>
+          )}
+        </ul>
+      )}
+
+      {filtered.length === 0 ? (
         <section className="rounded-md border border-dashed p-10 text-center">
-          <p className="text-lg font-medium">No hay eventos para mostrar</p>
+          <p className="text-lg font-medium">No hay noches para mostrar</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Probá con otro periodo, cliente o búsqueda.
+            Probá con otro período, instancia o búsqueda.
           </p>
         </section>
       ) : (
-        <section
-          className={
-            mode === "month"
-              ? "grid gap-px overflow-hidden rounded-md border bg-border md:grid-cols-7"
-              : "grid gap-px overflow-hidden rounded-md border bg-border md:grid-cols-3"
-          }
-        >
-          {(() => {
-            const dayEventsMap = new Map<string, PlutoCalendarEvent[]>();
+        <>
+          {/* En el celular, sólo los días con noches, uno abajo del otro. */}
+          <section aria-label="Noches por día" className="flex flex-col gap-4 md:hidden">
+            {daysWithNights.map(({ day, key }) => (
+              <div key={key}>
+                <h2
+                  className={cn(
+                    "text-sm font-medium first-letter:uppercase",
+                    key === range.today ? "text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {format(day, "EEEE d 'de' MMMM", { locale: es })}
+                  {key === range.today && " · hoy"}
+                </h2>
+                <div className="mt-2 flex flex-col gap-2">
+                  {byDay.get(key)!.map((night) => (
+                    <NightPill key={night.key} night={night} />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </section>
 
-            days.forEach((day) => {
-              dayEventsMap.set(format(day, "yyyy-MM-dd"), []);
-            });
-
-            // Cada evento va al día de su noche (lo que empieza de madrugada
-            // es de la noche anterior), no a todos los días que dura.
-            filteredEvents.forEach((event) => {
-              const dayKey = format(
-                nightDayOf(parseISO(event.startingDate)),
-                "yyyy-MM-dd",
-              );
-              dayEventsMap.get(dayKey)?.push(event);
-            });
-
-            return days.map((day) => {
-              const dayEvents =
-                dayEventsMap.get(format(day, "yyyy-MM-dd")) ?? [];
-              const isMuted = mode === "month" && !isSameMonth(day, rangeStart);
-
+          <section
+            aria-label="Calendario"
+            className={cn(
+              "hidden gap-px overflow-hidden rounded-md border bg-border md:grid",
+              mode === "month" ? "md:grid-cols-7" : "md:grid-cols-3",
+            )}
+          >
+            {days.map(({ day, key }) => {
+              const dayNights = byDay.get(key) ?? [];
+              const muted = mode === "month" && !isSameMonth(day, monthStart);
               return (
                 <div
-                  key={day.toISOString()}
-                  className={`min-h-40 bg-background p-3 ${isMuted ? "text-muted-foreground" : ""}`}
+                  key={key}
+                  className={cn(
+                    "min-h-32 min-w-0 bg-background p-2",
+                    muted && "bg-muted/40 text-muted-foreground",
+                  )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs uppercase text-muted-foreground">
-                        {format(day, "EEE", { locale: es })}
-                      </p>
-                      <p className="text-lg font-semibold">
-                        {format(day, "d", { locale: es })}
-                      </p>
-                    </div>
-                    <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
-                      {dayEvents.length}
-                    </span>
+                    <p className="text-xs uppercase text-muted-foreground">
+                      {format(day, "EEE", { locale: es })}
+                    </p>
+                    <p
+                      className={cn(
+                        "flex size-7 items-center justify-center rounded-full text-sm font-semibold",
+                        key === range.today && "bg-primary text-primary-foreground",
+                      )}
+                    >
+                      {format(day, "d")}
+                    </p>
                   </div>
-
-                  <div className="mt-3 flex flex-col gap-2">
-                    {dayEvents.map((event) => (
-                      <EventPill
-                        key={`${event.instanceUrl}-${event.eventId}`}
-                        event={event}
-                      />
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    {dayNights.map((night) => (
+                      <NightPill key={night.key} night={night} />
                     ))}
                   </div>
                 </div>
               );
-            });
-          })()}
-        </section>
+            })}
+          </section>
+        </>
       )}
 
-      <section className="rounded-md border bg-card p-4">
-        <h2 className="text-lg font-semibold">Eventos del periodo</h2>
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
+      <section className="min-w-0 rounded-md border bg-card p-4">
+        <h2 className="text-lg font-semibold">Noches del período</h2>
+        <div className="-mx-4 mt-3 overflow-x-auto px-4">
+          <table className="w-full min-w-[48rem] text-left text-sm">
             <thead className="border-b text-muted-foreground">
               <tr>
-                <th className="py-2 pr-4 font-medium">Evento</th>
-                <th className="py-2 pr-4 font-medium">Cliente</th>
-                <th className="py-2 pr-4 font-medium">Fecha</th>
+                <th className="py-2 pr-4 font-medium">Noche</th>
+                <th className="py-2 pr-4 font-medium">Productora</th>
+                <th className="py-2 pr-4 font-medium">Instancia</th>
                 <th className="py-2 pr-4 font-medium">Lugar</th>
-                <th className="py-2 pr-4 font-medium">Vendidos</th>
-                <th className="py-2 pr-4 font-medium">Escaneados</th>
-                <th className="py-2 font-medium">Recaudación</th>
+                <th className="py-2 pr-4 text-right font-medium">Eventos</th>
+                <th className="py-2 pr-4 text-right font-medium">Entradas</th>
+                <th className="py-2 pr-4 text-right font-medium">Ingresaron</th>
+                <th className="py-2 text-right font-medium">Recaudado</th>
               </tr>
             </thead>
             <tbody>
-              {filteredEvents.map((event) => (
-                <tr
-                  key={`${event.instanceUrl}-${event.eventId}-row`}
-                  className="border-b last:border-0"
-                >
-                  <td className="py-3 pr-4 font-medium">
-                    <a
-                      href={event.eventUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="hover:underline"
+              {filtered.map((night) => (
+                <tr key={`${night.key}-row`} className="border-b last:border-0">
+                  <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">
+                    <Link
+                      href={night.href}
+                      className="underline-offset-4 hover:underline"
                     >
-                      {event.name}
-                    </a>
+                      {format(parseISO(night.nightDate), "EEE d/M", {
+                        locale: es,
+                      })}{" "}
+                      {night.timeLabel}
+                    </Link>
                   </td>
-                  <td className="py-3 pr-4">{event.instanceName}</td>
-                  <td className="py-3 pr-4">
-                    {format(parseISO(event.startingDate), "dd/MM HH:mm")}
+                  <td className="py-2.5 pr-4 font-medium">
+                    {night.tenantName}
+                    {night.isTest && (
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">
+                        (prueba)
+                      </span>
+                    )}
                   </td>
-                  <td className="py-3 pr-4">
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="size-3" />
-                      {event.locationName}
+                  <td className="py-2.5 pr-4">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ColorDot color={night.colorHex} />
+                      {night.instanceName}
                     </span>
                   </td>
-                  <td className="py-3 pr-4">
-                    {numberFormatter.format(event.stats.ticketsSold)}
+                  <td className="py-2.5 pr-4">{night.locationName ?? "—"}</td>
+                  <td className="py-2.5 pr-4 text-right tabular-nums">
+                    {n(night.eventCount)}
                   </td>
-                  <td className="py-3 pr-4">
-                    {numberFormatter.format(event.stats.ticketsScanned)} ·{" "}
-                    {event.stats.attendanceRate.toFixed(1)}%
+                  <td className="py-2.5 pr-4 text-right tabular-nums">
+                    {night.stats ? n(night.stats.valid) : "—"}
                   </td>
-                  <td className="py-3">
-                    {currencyFormatter.format(event.stats.totalRaised)}
+                  <td className="py-2.5 pr-4 text-right tabular-nums">
+                    {night.stats && night.state === "ended"
+                      ? `${n(night.stats.entered)} · ${Math.round((night.stats.attendance ?? 0) * 100)} %`
+                      : STATE_LABEL[night.state]}
+                  </td>
+                  <td className="py-2.5 text-right tabular-nums">
+                    {night.stats ? money.format(night.stats.raised) : "—"}
                   </td>
                 </tr>
               ))}
@@ -439,6 +485,26 @@ export default function CalendarDashboard({
           </table>
         </div>
       </section>
+    </main>
+  );
+}
+
+function Total({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+}) {
+  return (
+    <div className="min-w-0 rounded-md border bg-card p-4">
+      <p className="truncate text-sm text-muted-foreground">{label}</p>
+      <p className="mt-1 break-words text-xl font-semibold tabular-nums sm:text-2xl">
+        {value}
+      </p>
+      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

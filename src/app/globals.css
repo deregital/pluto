@@ -74,6 +74,12 @@
   --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
   --sidebar-border: oklch(0.929 0.013 255.508);
   --sidebar-ring: oklch(0.704 0.04 256.788);
+  /* Gráficos de la guardia: una serie (azul) y las de referencia (gris). */
+  --viz-series: #257de0;
+  --viz-reference: #b6bdc8;
+  --viz-grid: #e6e9ee;
+  --viz-axis: #6b7485;
+  --viz-track: #eef1f5;
 }
 
 .dark {
@@ -108,6 +114,11 @@
   --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.551 0.027 264.364);
+  --viz-series: #338ced;
+  --viz-reference: #5b6270;
+  --viz-grid: #2a3040;
+  --viz-axis: #9aa3b2;
+  --viz-track: #232a38;
 }
 
 @layer base {

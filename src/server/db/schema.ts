@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -8,14 +9,17 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { NightRecord } from "@/lib/night-record";
+
 /**
  * Base propia de Pluto para la guardia. Guarda lo que Pluto lee de cada
- * instalación (la agenda) y, más adelante, las fotos de cada vuelta, las
- * alertas y las notas por productora. Nunca datos personales de compradores:
- * las instalaciones sólo le devuelven totales.
+ * instalación (la agenda), el resumen de cada noche, los avisos de la guardia
+ * y lo que decidimos de cada instalación (color, si es de prueba). Nunca datos
+ * personales de compradores: las instalaciones sólo le devuelven totales.
  */
 
 const timestamptz = (name: string) =>
@@ -35,6 +39,8 @@ export const instances = pgTable("instances", {
   lastSyncedAt: timestamptz("last_synced_at"),
   lastError: text("last_error"),
   lastErrorAt: timestamptz("last_error_at"),
+  /** La última vez que se leyeron sus noches anteriores (el historial). */
+  historySyncedAt: timestamptz("history_synced_at"),
   createdAt: timestamptz("created_at").defaultNow().notNull(),
   updatedAt: timestamptz("updated_at").defaultNow().notNull(),
 });
@@ -97,6 +103,89 @@ export const agendaEvents = pgTable(
   ],
 );
 
+/**
+ * Lo que decidimos nosotros de cada instalación. Va aparte de `instances`
+ * porque se puede cargar antes de que la agenda la lea por primera vez.
+ */
+export const instanceSettings = pgTable("instance_settings", {
+  /** El mismo id que `instances.id` (el proyecto de Vercel). */
+  instanceId: text("instance_id").primaryKey(),
+  /** Uno de los colores de `INSTANCE_COLORS`; null hasta que se le asigna. */
+  color: text("color"),
+  /** De prueba: no cuenta en los totales y se esconde salvo que se pida. */
+  isTest: boolean("is_test").default(false).notNull(),
+  updatedAt: timestamptz("updated_at").defaultNow().notNull(),
+});
+
+/**
+ * Una noche de una productora: sus eventos que empiezan el mismo día. Guarda
+ * su último resumen (sólo totales) para comparar con las noches siguientes.
+ */
+export const nights = pgTable(
+  "nights",
+  {
+    id: serial("id").primaryKey(),
+    /** `instancia|productora|aaaa-mm-dd`, la fecha de la noche en Argentina. */
+    key: text("key").notNull(),
+    instanceId: text("instance_id")
+      .notNull()
+      .references(() => instances.id, { onDelete: "cascade" }),
+    tenantSlug: text("tenant_slug"),
+    tenantName: text("tenant_name").notNull(),
+    nightDate: text("night_date").notNull(),
+    startsAt: timestamptz("starts_at").notNull(),
+    endsAt: timestamptz("ends_at").notNull(),
+    eventCount: integer("event_count").notNull(),
+    record: jsonb("record").$type<NightRecord>().notNull(),
+    /** Cuándo quedaron sus números finales; null mientras sigue abierta. */
+    closedAt: timestamptz("closed_at"),
+    updatedAt: timestamptz("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    unique("nights_key_unique").on(table.key),
+    index("nights_tenant_starts_at_idx").on(
+      table.instanceId,
+      table.tenantSlug,
+      table.startsAt,
+    ),
+  ],
+);
+
+/**
+ * Lo que la guardia vio pasar. Un `alert` pide atención y queda abierto
+ * mientras dure; un `notice` es un hecho de la noche (un hito, un cambio).
+ */
+export const guardiaAlerts = pgTable(
+  "guardia_alerts",
+  {
+    id: serial("id").primaryKey(),
+    /** Regla y sujeto: hay a lo sumo un aviso abierto por clave. */
+    key: text("key").notNull(),
+    kind: text("kind", { enum: ["alert", "notice"] }).notNull(),
+    rule: text("rule").notNull(),
+    severity: text("severity", {
+      enum: ["critical", "warning", "info"],
+    }).notNull(),
+    instanceId: text("instance_id"),
+    nightKey: text("night_key"),
+    title: text("title").notNull(),
+    detail: text("detail"),
+    firstSeenAt: timestamptz("first_seen_at").notNull(),
+    lastSeenAt: timestamptz("last_seen_at").notNull(),
+    resolvedAt: timestamptz("resolved_at"),
+  },
+  (table) => [
+    uniqueIndex("guardia_alerts_open_key")
+      .on(table.key)
+      .where(sql`${table.kind} = 'alert' and ${table.resolvedAt} is null`),
+    uniqueIndex("guardia_alerts_notice_key")
+      .on(table.key)
+      .where(sql`${table.kind} = 'notice'`),
+    index("guardia_alerts_last_seen_idx").on(table.lastSeenAt),
+    index("guardia_alerts_night_idx").on(table.nightKey),
+  ],
+);
+
 export type SyncFailure = { instanceId: string; name: string; error: string };
 
 /** Cada lectura de la agenda, para ver si corre y qué falló. */
@@ -104,7 +193,7 @@ export const syncRuns = pgTable(
   "sync_runs",
   {
     id: serial("id").primaryKey(),
-    kind: text("kind", { enum: ["agenda"] }).notNull(),
+    kind: text("kind", { enum: ["agenda", "history"] }).notNull(),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
     instancesOk: integer("instances_ok").default(0).notNull(),

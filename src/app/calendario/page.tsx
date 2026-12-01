@@ -1,17 +1,15 @@
 import { redirect } from "next/navigation";
 
 import CalendarDashboard from "@/components/calendar/CalendarDashboard";
-import {
-  type CalendarMode,
-  getCalendarRange,
-} from "@/lib/calendar-ranges";
+import { type CalendarMode, getCalendarRange } from "@/lib/calendar-ranges";
 import { auth } from "@/server/auth";
-import { getPlutoCalendarEvents } from "@/server/services/pluto-calendar";
+import { getCalendarNights } from "@/server/services/guardia/calendar";
 
 type CalendarPageProps = {
   searchParams?: Promise<{
     mode?: string;
     date?: string;
+    pruebas?: string;
   }>;
 };
 
@@ -26,20 +24,26 @@ export default async function CalendarPage({
 
   const params = searchParams ? await searchParams : undefined;
   const mode: CalendarMode = params?.mode === "weekend" ? "weekend" : "month";
+  const showTests = params?.pruebas === "1";
   const range = getCalendarRange({ mode, date: params?.date });
-  const { events, failures } = await getPlutoCalendarEvents({
-    from: range.from,
-    to: range.to,
+  const { nights, failures, instances, hiddenTests } = await getCalendarNights({
+    firstDay: range.firstDay,
+    lastDay: range.lastDay,
+    includeTests: showTests,
   });
 
   return (
     <CalendarDashboard
-      events={events}
+      nights={nights}
       failures={failures}
+      instances={instances}
+      hiddenTests={hiddenTests}
       mode={mode}
+      showTests={showTests}
       range={{
-        from: range.from.toISOString(),
-        to: range.to.toISOString(),
+        firstDay: range.firstDay,
+        lastDay: range.lastDay,
+        today: range.today,
         date: range.date,
         previousDate: range.previousDate,
         nextDate: range.nextDate,

@@ -1,21 +1,38 @@
 "use client";
 
-import { AlertTriangle, ExternalLink, Moon, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  ChevronRight,
+  ExternalLink,
+  FlaskConical,
+  Radar,
+  RefreshCw,
+} from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
 import { syncAgendaNow } from "@/app/actions/guardia";
+import { OpenAlert, Timeline } from "@/components/guardia/Feed";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type {
+  BoardNight,
   NightState,
   TonightBoard,
   TonightEvent,
-  TonightNight,
 } from "@/server/services/guardia/tonight";
 
 const REFRESH_MS = 30_000;
 const numberFormat = new Intl.NumberFormat("es-AR");
 const n = (value: number) => numberFormat.format(value);
+const currencyFormat = new Intl.NumberFormat("es-AR", {
+  style: "currency",
+  currency: "ARS",
+  maximumFractionDigits: 0,
+});
 const count = (value: number, one: string, many: string) =>
   `${n(value)} ${value === 1 ? one : many}`;
 
@@ -25,7 +42,7 @@ const SECTIONS: { state: NightState; title: string }[] = [
   { state: "ended", title: "Terminadas" },
 ];
 
-export default function TonightDashboard({ board }: { board: TonightBoard }) {
+export default function GuardiaBoard({ board }: { board: TonightBoard }) {
   const router = useRouter();
   const [isSyncing, startSync] = useTransition();
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
@@ -52,14 +69,16 @@ export default function TonightDashboard({ board }: { board: TonightBoard }) {
   }
 
   const { totals } = board;
+  const openAlerts = board.feed.filter((item) => item.open);
+  const testsHref = board.showTests ? "/guardia" : "/guardia?pruebas=1";
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pb-10 pt-24">
+    <main className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pb-10 pt-24">
       <header className="flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Moon className="size-4" aria-hidden />
-            Guardia
+            <Radar className="size-4" aria-hidden />
+            Guardia virtual
           </p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">
             Noches de hoy
@@ -70,10 +89,18 @@ export default function TonightDashboard({ board }: { board: TonightBoard }) {
           </p>
         </div>
         <div className="flex flex-col items-start gap-2 sm:items-end">
-          <Button variant="outline" onClick={readAgenda} disabled={isSyncing}>
-            <RefreshCw className={isSyncing ? "animate-spin" : undefined} />
-            {isSyncing ? "Leyendo la agenda…" : "Leer agenda ahora"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <Link href={testsHref} aria-pressed={board.showTests}>
+                <FlaskConical aria-hidden />
+                {board.showTests ? "Esconder pruebas" : "Ver pruebas"}
+              </Link>
+            </Button>
+            <Button variant="outline" onClick={readAgenda} disabled={isSyncing}>
+              <RefreshCw className={isSyncing ? "animate-spin" : undefined} />
+              {isSyncing ? "Leyendo la agenda…" : "Leer agenda ahora"}
+            </Button>
+          </div>
           {syncMessage && (
             <p role="status" className="text-sm text-muted-foreground">
               {syncMessage}
@@ -84,7 +111,7 @@ export default function TonightDashboard({ board }: { board: TonightBoard }) {
 
       <section
         aria-label="Totales de las noches en curso"
-        className="grid grid-cols-2 gap-3 md:grid-cols-4"
+        className="grid grid-cols-2 gap-3 md:grid-cols-5"
       >
         <Stat
           label="En curso"
@@ -106,11 +133,34 @@ export default function TonightDashboard({ board }: { board: TonightBoard }) {
           hint="En las noches en curso"
         />
         <Stat
-          label="Últimos 10 minutos"
+          label="Últimos 10 min"
           value={n(totals.last10Minutes)}
           hint="En todas las puertas"
         />
+        <Stat
+          label="Avisos abiertos"
+          value={n(totals.openAlerts)}
+          hint={totals.openAlerts > 0 ? "Piden atención" : "Nada que mirar"}
+          tone={totals.openAlerts > 0 ? "alert" : undefined}
+          className="col-span-2 md:col-span-1"
+        />
       </section>
+
+      {openAlerts.length > 0 && (
+        <section aria-labelledby="pide-atencion">
+          <h2
+            id="pide-atencion"
+            className="text-sm font-medium text-muted-foreground"
+          >
+            Pide atención · {openAlerts.length}
+          </h2>
+          <ul className="mt-3 grid gap-3 lg:grid-cols-2">
+            {openAlerts.map((item) => (
+              <OpenAlert key={item.id} item={item} />
+            ))}
+          </ul>
+        </section>
+      )}
 
       {board.agenda.failures.length > 0 && (
         <Notice>
@@ -121,33 +171,68 @@ export default function TonightDashboard({ board }: { board: TonightBoard }) {
         </Notice>
       )}
 
-      {board.nights.length === 0 ? (
-        <p className="rounded-md border bg-card p-6 text-sm text-muted-foreground">
-          {board.agenda.lastRunLabel
-            ? "No hay noches en la agenda para las próximas 18 horas."
-            : "Todavía no se leyó la agenda. Tocá “Leer agenda ahora”."}
+      {board.hiddenTests > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {board.hiddenTests === 1
+            ? "Hay 1 noche de una instancia de prueba escondida. "
+            : `Hay ${board.hiddenTests} noches de instancias de prueba escondidas. `}
+          <Link
+            href="/guardia?pruebas=1"
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+          >
+            Verlas
+          </Link>
         </p>
-      ) : (
-        SECTIONS.map(({ state, title }) => {
-          const nights = board.nights.filter((night) => night.state === state);
-          if (nights.length === 0) return null;
-          return (
-            <section key={state} aria-labelledby={`noches-${state}`}>
-              <h2
-                id={`noches-${state}`}
-                className="text-sm font-medium text-muted-foreground"
-              >
-                {title} · {nights.length}
-              </h2>
-              <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                {nights.map((night) => (
-                  <NightCard key={night.key} night={night} />
-                ))}
-              </div>
-            </section>
-          );
-        })
       )}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="flex min-w-0 flex-col gap-6">
+          {board.nights.length === 0 ? (
+            <p className="rounded-md border bg-card p-6 text-sm text-muted-foreground">
+              {board.agenda.lastRunLabel
+                ? "No hay noches en la agenda para las próximas 18 horas."
+                : "Todavía no se leyó la agenda. Tocá “Leer agenda ahora”."}
+            </p>
+          ) : (
+            SECTIONS.map(({ state, title }) => {
+              const nights = board.nights.filter(
+                (night) => night.state === state,
+              );
+              if (nights.length === 0) return null;
+              return (
+                <section key={state} aria-labelledby={`noches-${state}`}>
+                  <h2
+                    id={`noches-${state}`}
+                    className="text-sm font-medium text-muted-foreground"
+                  >
+                    {title} · {nights.length}
+                  </h2>
+                  <div className="mt-3 grid gap-3 xl:grid-cols-2">
+                    {nights.map((night) => (
+                      <NightCard key={night.key} night={night} />
+                    ))}
+                  </div>
+                </section>
+              );
+            })
+          )}
+        </div>
+
+        <aside aria-labelledby="lo-que-paso" className="min-w-0">
+          <h2
+            id="lo-que-paso"
+            className="text-sm font-medium text-muted-foreground"
+          >
+            Lo que pasó
+          </h2>
+          <div className="mt-3 rounded-md border bg-card p-4">
+            <Timeline
+              items={board.feed.slice(0, 30)}
+              emptyText="La guardia todavía no vio nada en las últimas horas."
+            />
+          </div>
+        </aside>
+      </div>
 
       {board.instances.length > 0 && (
         <section aria-labelledby="instalaciones">
@@ -160,7 +245,11 @@ export default function TonightDashboard({ board }: { board: TonightBoard }) {
           <ul className="mt-3 divide-y rounded-md border bg-card">
             {board.instances.map((instance) => (
               <li key={instance.id} className="flex min-w-0 flex-col gap-1 p-3">
-                <p className="truncate font-medium">{instance.name}</p>
+                <p className="flex min-w-0 items-center gap-2 font-medium">
+                  <ColorDot color={instance.colorHex} />
+                  <span className="truncate">{instance.name}</span>
+                  {instance.isTest && <TestBadge />}
+                </p>
                 <p className="text-sm text-muted-foreground">
                   {instance.modeLabel} · versión {instance.versionLabel} · leída{" "}
                   {instance.lastSyncLabel}
@@ -182,7 +271,26 @@ export default function TonightDashboard({ board }: { board: TonightBoard }) {
           </ul>
         </section>
       )}
-    </div>
+    </main>
+  );
+}
+
+export function ColorDot({ color }: { color: string }) {
+  return (
+    <span
+      aria-hidden
+      className="inline-block size-2.5 shrink-0 rounded-full"
+      style={{ backgroundColor: color || "var(--viz-reference)" }}
+    />
+  );
+}
+
+export function TestBadge() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">
+      <FlaskConical className="size-3" aria-hidden />
+      Prueba
+    </span>
   );
 }
 
@@ -190,15 +298,32 @@ function Stat({
   label,
   value,
   hint,
+  tone,
+  className,
 }: {
   label: string;
   value: string;
   hint: string;
+  tone?: "alert";
+  className?: string;
 }) {
   return (
-    <div className="min-w-0 rounded-md border bg-card p-4">
-      <p className="text-sm text-muted-foreground">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
+    <div
+      className={cn(
+        "min-w-0 rounded-md border bg-card p-4",
+        tone === "alert" && "border-destructive/40 bg-destructive/5",
+        className,
+      )}
+    >
+      <p className="truncate text-sm text-muted-foreground">{label}</p>
+      <p
+        className={cn(
+          "mt-1 text-2xl font-semibold tabular-nums",
+          tone === "alert" && "text-destructive",
+        )}
+      >
+        {value}
+      </p>
       <p className="mt-1 truncate text-xs text-muted-foreground">{hint}</p>
     </div>
   );
@@ -213,23 +338,58 @@ function Notice({ children }: { children: React.ReactNode }) {
   );
 }
 
-function NightCard({ night }: { night: TonightNight }) {
-  const { metrics } = night;
+function Trend({ now, before }: { now: number; before: number }) {
+  if (now === before || (now === 0 && before === 0)) return null;
+  const up = now > before;
+  const Icon = up ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span
+      className="ml-1 inline-flex items-center text-muted-foreground"
+      title={`${n(before)} en los 10 minutos anteriores`}
+    >
+      <Icon className="size-3.5" aria-hidden />
+      <span className="sr-only">
+        {up ? "Sube" : "Baja"}: {n(before)} en los 10 minutos anteriores
+      </span>
+    </span>
+  );
+}
+
+const VERDICT_LABEL = {
+  better: "Viene mejor que otras noches",
+  usual: "Viene como otras noches",
+  slower: "Viene más lento que otras noches",
+} as const;
+
+function NightCard({ night }: { night: BoardNight }) {
+  const { metrics, projection } = night;
 
   return (
-    <article className="flex min-w-0 flex-col gap-4 rounded-md border bg-card p-4">
-      <div className="min-w-0">
-        <h3 className="truncate font-medium">{night.tenantName}</h3>
-        <p className="text-sm text-muted-foreground">
-          <span className="whitespace-nowrap">{night.timeLabel}</span>
-          {night.locationName && <> · {night.locationName}</>}
-          {night.eventCount > 1 && (
-            <span className="whitespace-nowrap">
-              {" "}
-              · {n(night.eventCount)} eventos
-            </span>
-          )}
-        </p>
+    <article
+      className="flex min-w-0 flex-col gap-4 rounded-md border border-l-[3px] bg-card p-4"
+      style={{ borderLeftColor: night.colorHex || undefined }}
+    >
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="flex min-w-0 items-center gap-2 font-medium">
+            <span className="truncate">{night.tenantName}</span>
+            {night.isTest && <TestBadge />}
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            <span>{night.timeLabel}</span>
+            {night.locationName && <> · {night.locationName}</>}
+            {night.eventCount > 1 && <> · {n(night.eventCount)} eventos</>}
+          </p>
+          <p className="truncate text-xs text-muted-foreground">
+            {night.instanceName}
+          </p>
+        </div>
+        <Button asChild variant="ghost" size="sm" className="shrink-0">
+          <Link href={night.href}>
+            Ver noche
+            <ChevronRight aria-hidden />
+          </Link>
+        </Button>
       </div>
 
       {!metrics && (
@@ -240,7 +400,7 @@ function NightCard({ night }: { night: TonightNight }) {
         <>
           <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
             <div className="min-w-0">
-              <p className="whitespace-nowrap text-3xl font-semibold tabular-nums">
+              <p className="text-3xl font-semibold tabular-nums">
                 {n(metrics.entered)}{" "}
                 <span className="text-base font-normal text-muted-foreground">
                   de {n(metrics.valid)}
@@ -276,13 +436,66 @@ function NightCard({ night }: { night: TonightNight }) {
             </div>
           )}
 
+          {projection && (
+            <div className="rounded-md bg-muted/60 p-3 text-sm">
+              <p>
+                Se esperan{" "}
+                <span className="font-semibold tabular-nums">
+                  {projection.rangeLabel}
+                </span>{" "}
+                <span className="text-muted-foreground">
+                  ({projection.attendanceLabel})
+                </span>
+              </p>
+              {projection.verdict && (
+                <p
+                  className={cn(
+                    "mt-0.5 font-medium",
+                    projection.verdict === "slower" && "text-amber-700",
+                  )}
+                >
+                  {VERDICT_LABEL[projection.verdict]}
+                  {projection.paceLabel && (
+                    <span className="font-normal text-muted-foreground">
+                      {" "}
+                      · {projection.paceLabel}
+                    </span>
+                  )}
+                </p>
+              )}
+              {projection.rhythmAbove && (
+                <p className="mt-0.5 text-muted-foreground">
+                  El ritmo da para más que el techo de otras noches: puede
+                  pasarlo, pero las noches grandes suelen cortar de golpe.
+                </p>
+              )}
+              {projection.halfInsideLabel && (
+                <p className="mt-0.5 text-muted-foreground">
+                  Mitad del público adentro:{" "}
+                  {projection.halfInsideLabel.toLowerCase()}.
+                </p>
+              )}
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {projection.basisLabel}.
+              </p>
+            </div>
+          )}
+
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
             {night.state !== "upcoming" && (
               <>
                 <Detail label="Faltan" value={n(metrics.pending)} />
                 <Detail
                   label="Últimos 10 min"
-                  value={n(metrics.last10Minutes)}
+                  value={
+                    <>
+                      {n(metrics.last10Minutes)}
+                      <Trend
+                        now={metrics.last10Minutes}
+                        before={metrics.previous10Minutes}
+                      />
+                    </>
+                  }
                 />
                 <Detail label="Última entrada" value={metrics.lastEntryLabel} />
               </>
@@ -291,6 +504,12 @@ function NightCard({ night }: { night: TonightNight }) {
               <Detail
                 label="Organizadores"
                 value={`${n(metrics.organizers.entered)} de ${n(metrics.organizers.valid)}`}
+              />
+            )}
+            {metrics.raised > 0 && (
+              <Detail
+                label="Recaudado"
+                value={currencyFormat.format(metrics.raised)}
               />
             )}
             {metrics.unpaid > 0 && (
@@ -311,23 +530,33 @@ function NightCard({ night }: { night: TonightNight }) {
           className="divide-y border-t text-sm"
           aria-label="Eventos de la noche"
         >
-          {night.events.map((item) => (
+          {night.events.slice(0, 6).map((item) => (
             <EventRow key={item.key} item={item} />
           ))}
         </ul>
       )}
-      {night.emptyEvents > 0 && (
+      {(night.events.length > 6 || night.emptyEvents > 0) && (
         <p className="-mt-2 text-xs text-muted-foreground">
-          {night.emptyEvents === 1
-            ? "Y 1 evento sin entradas."
-            : `Y ${n(night.emptyEvents)} eventos sin entradas.`}
+          {[
+            night.events.length > 6
+              ? `${n(night.events.length - 6)} eventos más en la página de la noche`
+              : null,
+            night.emptyEvents > 0
+              ? night.emptyEvents === 1
+                ? "1 evento sin entradas"
+                : `${n(night.emptyEvents)} eventos sin entradas`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          .
         </p>
       )}
     </article>
   );
 }
 
-function EventRow({ item }: { item: TonightEvent }) {
+export function EventRow({ item }: { item: TonightEvent }) {
   const problem =
     item.error ??
     (item.gone
@@ -371,10 +600,16 @@ function EventRow({ item }: { item: TonightEvent }) {
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function Detail({
+  label,
+  value,
+}: {
+  label: string;
+  value: React.ReactNode;
+}) {
   return (
     <div className="min-w-0">
-      <dt className="truncate text-muted-foreground">{label}</dt>
+      <dt className="leading-snug text-muted-foreground">{label}</dt>
       <dd className="truncate tabular-nums">{value}</dd>
     </div>
   );
@@ -406,7 +641,7 @@ function EntryBars({
         viewBox={`0 0 ${BARS_WIDTH} ${BARS_HEIGHT}`}
         role="img"
         aria-label={`Ingresos cada ${bucketMinutes} minutos`}
-        className="text-primary"
+        style={{ color: "var(--viz-series)" }}
       >
         <line
           x1={0}
@@ -439,7 +674,7 @@ function EntryBars({
                   height={height}
                   rx={Math.min(2, barWidth / 2)}
                   fill="currentColor"
-                  fillOpacity={0.75}
+                  fillOpacity={0.8}
                   pointerEvents="none"
                 />
               )}

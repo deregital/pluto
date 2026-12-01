@@ -4,14 +4,18 @@ import {
   addWeeks,
   endOfDay,
   endOfMonth,
+  endOfWeek,
   format,
   getDay,
   isValid,
   parseISO,
   startOfDay,
   startOfMonth,
+  startOfWeek,
 } from "date-fns";
 import { es } from "date-fns/locale";
+
+import { isoDate } from "@/lib/time";
 
 export type CalendarMode = "month" | "weekend";
 
@@ -43,6 +47,15 @@ function getWeekendStart(date: Date) {
   return getUpcomingWeekendStart(date);
 }
 
+/** Hoy en Argentina, como fecha local (sólo importan el día, el mes y el año). */
+function argentinaToday(now: Date) {
+  return parseISO(isoDate(now));
+}
+
+/**
+ * El período que muestra el calendario. `firstDay` y `lastDay` son los días
+ * de la grilla ("aaaa-mm-dd"): en el mes, de lunes a domingo completos.
+ */
 export function getCalendarRange({
   mode,
   date,
@@ -53,9 +66,10 @@ export function getCalendarRange({
   now?: Date;
 }) {
   const parsedDate = parseDateParam(date);
+  const today = argentinaToday(now);
 
   if (mode === "weekend") {
-    const start = getWeekendStart(parsedDate ?? now);
+    const start = getWeekendStart(parsedDate ?? today);
     const end = endOfDay(addDays(start, 2));
     const previous = addWeeks(start, -1);
     const next = addWeeks(start, 1);
@@ -63,6 +77,9 @@ export function getCalendarRange({
     return {
       from: start,
       to: end,
+      firstDay: format(start, "yyyy-MM-dd"),
+      lastDay: format(end, "yyyy-MM-dd"),
+      today: format(today, "yyyy-MM-dd"),
       date: format(start, "yyyy-MM-dd"),
       previousDate: format(previous, "yyyy-MM-dd"),
       nextDate: format(next, "yyyy-MM-dd"),
@@ -70,7 +87,7 @@ export function getCalendarRange({
     };
   }
 
-  const start = startOfMonth(parsedDate ?? now);
+  const start = startOfMonth(parsedDate ?? today);
   const end = endOfMonth(start);
   const previous = addMonths(start, -1);
   const next = addMonths(start, 1);
@@ -78,6 +95,9 @@ export function getCalendarRange({
   return {
     from: startOfDay(start),
     to: endOfDay(end),
+    firstDay: format(startOfWeek(start, { weekStartsOn: 1 }), "yyyy-MM-dd"),
+    lastDay: format(endOfWeek(end, { weekStartsOn: 1 }), "yyyy-MM-dd"),
+    today: format(today, "yyyy-MM-dd"),
     date: format(start, "yyyy-MM-dd"),
     previousDate: format(previous, "yyyy-MM-dd"),
     nextDate: format(next, "yyyy-MM-dd"),
