@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 
+import { hasSuspiciousEnd, nightDayOf, nightEnd } from "@/lib/nights";
 import { mapWithConcurrency } from "@/lib/utils";
 import { getDb } from "@/server/db";
 import { agendaEvents, instances, syncRuns, tenants } from "@/server/db/schema";
@@ -84,6 +85,8 @@ export type TonightEvent = {
   percent: number | null;
   error: string | null;
   gone: boolean;
+  /** Si el fin cargado está demasiado lejos: casi siempre una fecha mal puesta. */
+  endWarning: string | null;
 };
 
 /**
@@ -273,7 +276,7 @@ type NightRow = {
 
 /** La fecha de la noche: lo que empieza antes de las 6 de la mañana es de la anterior. */
 function nightDate(startsAt: Date) {
-  return formatDay(new Date(startsAt.getTime() - 6 * 3_600_000));
+  return formatDay(nightDayOf(startsAt));
 }
 
 function addCounts<T extends Record<string, number>>(total: T, values: T): T {
@@ -349,7 +352,12 @@ export function shortEventNames(names: string[]) {
  */
 export function buildNights(rows: NightRow[], now: Date): TonightNight[] {
   const groups = new Map<string, NightRow[]>();
+  const shownSince = now.getTime() - HOURS_AFTER_END * 3_600_000;
   for (const row of rows) {
+    // Con el fin acotado: una noche que "termina en enero" no sigue apareciendo.
+    if (nightEnd(row.event.startsAt, row.event.endsAt).getTime() < shownSince) {
+      continue;
+    }
     const key = `${row.instance.id}|${row.tenant.slug}|${nightDate(row.event.startsAt)}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
@@ -359,7 +367,11 @@ export function buildNights(rows: NightRow[], now: Date): TonightNight[] {
       Math.min(...group.map((row) => row.event.startsAt.getTime())),
     );
     const endsAt = new Date(
-      Math.max(...group.map((row) => row.event.endsAt.getTime())),
+      Math.max(
+        ...group.map((row) =>
+          nightEnd(row.event.startsAt, row.event.endsAt).getTime(),
+        ),
+      ),
     );
     const state = nightState(startsAt, endsAt, now);
     const withMetrics = group
@@ -391,11 +403,17 @@ export function buildNights(rows: NightRow[], now: Date): TonightNight[] {
               ? metrics
               : "Sin métricas.",
           gone: event.goneAt !== null,
+          endWarning: hasSuspiciousEnd(event.startsAt, event.endsAt)
+            ? `Termina el ${formatDay(event.endsAt)}: revisá la fecha de fin.`
+            : null,
         };
       },
     );
     const listed = events
-      .filter((item) => item.error || item.gone || (item.valid ?? 0) > 0)
+      .filter(
+        (item) =>
+          item.error || item.gone || item.endWarning || (item.valid ?? 0) > 0,
+      )
       .sort((a, b) => (b.valid ?? -1) - (a.valid ?? -1));
 
     const night: TonightNight = {

@@ -2,12 +2,10 @@
 
 import {
   eachDayOfInterval,
-  endOfDay,
   endOfWeek,
   format,
   isSameMonth,
   parseISO,
-  startOfDay,
   startOfWeek,
 } from "date-fns";
 import { es } from "date-fns/locale";
@@ -28,6 +26,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type CalendarMode } from "@/lib/calendar-ranges";
+import { nightDayOf, nightEnd } from "@/lib/nights";
 import {
   type PlutoCalendarEvent,
   type PlutoCalendarFailure,
@@ -41,17 +40,10 @@ const currencyFormatter = new Intl.NumberFormat("es-AR", {
 
 const numberFormatter = new Intl.NumberFormat("es-AR");
 
-function eventOverlapsDay(event: PlutoCalendarEvent, day: Date) {
-  const eventStart = parseISO(event.startingDate);
-  const eventEnd = parseISO(event.endingDate);
-
-  return eventStart <= endOfDay(day) && eventEnd >= startOfDay(day);
-}
-
 function getEventState(event: PlutoCalendarEvent) {
   const now = new Date();
   const start = parseISO(event.startingDate);
-  const end = parseISO(event.endingDate);
+  const end = nightEnd(start, parseISO(event.endingDate));
 
   if (end < now) return "Finalizado";
   if (start <= now && end >= now) return "En curso";
@@ -336,35 +328,19 @@ export default function CalendarDashboard({
         >
           {(() => {
             const dayEventsMap = new Map<string, PlutoCalendarEvent[]>();
-            const visibleStart = startOfDay(days[0]);
-            const visibleEnd = endOfDay(days[days.length - 1]);
 
             days.forEach((day) => {
               dayEventsMap.set(format(day, "yyyy-MM-dd"), []);
             });
 
+            // Cada evento va al día de su noche (lo que empieza de madrugada
+            // es de la noche anterior), no a todos los días que dura.
             filteredEvents.forEach((event) => {
-              const eventStart = parseISO(event.startingDate);
-              const eventEnd = parseISO(event.endingDate);
-              const overlapStart =
-                eventStart > visibleStart ? eventStart : visibleStart;
-              const overlapEnd = eventEnd < visibleEnd ? eventEnd : visibleEnd;
-
-              if (overlapStart > overlapEnd) {
-                return;
-              }
-
-              eachDayOfInterval({
-                start: startOfDay(overlapStart),
-                end: startOfDay(overlapEnd),
-              }).forEach((overlapDay) => {
-                const dayKey = format(overlapDay, "yyyy-MM-dd");
-                const dayEvents = dayEventsMap.get(dayKey);
-
-                if (dayEvents) {
-                  dayEvents.push(event);
-                }
-              });
+              const dayKey = format(
+                nightDayOf(parseISO(event.startingDate)),
+                "yyyy-MM-dd",
+              );
+              dayEventsMap.get(dayKey)?.push(event);
             });
 
             return days.map((day) => {
