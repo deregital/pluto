@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import type {
   NightState,
   TonightBoard,
+  TonightEvent,
   TonightNight,
 } from "@/server/services/guardia/tonight";
 
@@ -217,38 +218,29 @@ function NightCard({ night }: { night: TonightNight }) {
 
   return (
     <article className="flex min-w-0 flex-col gap-4 rounded-md border bg-card p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="truncate font-medium">{night.name}</h3>
-          <p className="text-sm text-muted-foreground">
-            <span className="break-words">{night.tenantName}</span> ·{" "}
-            <span className="whitespace-nowrap">{night.timeLabel}</span>
-            {night.unpublished && " · no publicada"}
-          </p>
-        </div>
-        <a
-          href={night.adminUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-        >
-          Abrir
-          <ExternalLink className="size-3.5" aria-hidden />
-        </a>
+      <div className="min-w-0">
+        <h3 className="truncate font-medium">{night.tenantName}</h3>
+        <p className="text-sm text-muted-foreground">
+          <span className="whitespace-nowrap">{night.timeLabel}</span>
+          {night.locationName && <> · {night.locationName}</>}
+          {night.eventCount > 1 && (
+            <span className="whitespace-nowrap">
+              {" "}
+              · {n(night.eventCount)} eventos
+            </span>
+          )}
+        </p>
       </div>
 
-      {night.gone && (
-        <Notice>
-          Salió de la agenda: la borraron o le cambiaron la fecha.
-        </Notice>
+      {!metrics && (
+        <Notice>No se pudieron leer las métricas de esta noche.</Notice>
       )}
-      {night.error && <Notice>{night.error}</Notice>}
 
       {metrics && (
         <>
-          <div className="flex items-end justify-between gap-4">
+          <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
             <div className="min-w-0">
-              <p className="text-3xl font-semibold tabular-nums">
+              <p className="whitespace-nowrap text-3xl font-semibold tabular-nums">
                 {n(metrics.entered)}{" "}
                 <span className="text-base font-normal text-muted-foreground">
                   de {n(metrics.valid)}
@@ -313,7 +305,69 @@ function NightCard({ night }: { night: TonightNight }) {
           </dl>
         </>
       )}
+
+      {night.events.length > 0 && (
+        <ul
+          className="divide-y border-t text-sm"
+          aria-label="Eventos de la noche"
+        >
+          {night.events.map((item) => (
+            <EventRow key={item.key} item={item} />
+          ))}
+        </ul>
+      )}
+      {night.emptyEvents > 0 && (
+        <p className="-mt-2 text-xs text-muted-foreground">
+          {night.emptyEvents === 1
+            ? "Y 1 evento sin entradas."
+            : `Y ${n(night.emptyEvents)} eventos sin entradas.`}
+        </p>
+      )}
     </article>
+  );
+}
+
+function EventRow({ item }: { item: TonightEvent }) {
+  const problem =
+    item.error ??
+    (item.gone
+      ? "Salió de la agenda: lo borraron o le cambiaron la fecha."
+      : null);
+  return (
+    <li className="flex min-w-0 items-start justify-between gap-3 py-2">
+      <div className="min-w-0">
+        <a
+          href={item.adminUrl}
+          target="_blank"
+          rel="noreferrer"
+          title={item.name}
+          className="flex min-w-0 items-center gap-1 underline-offset-4 hover:underline"
+        >
+          <span className="truncate">{item.label}</span>
+          <ExternalLink
+            className="size-3 shrink-0 text-muted-foreground"
+            aria-hidden
+          />
+        </a>
+        {problem && (
+          <p className="flex items-start gap-1 text-xs text-destructive">
+            <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
+            <span>{problem}</span>
+          </p>
+        )}
+      </div>
+      {item.valid !== null && (
+        <p className="shrink-0 text-right tabular-nums">
+          {n(item.entered ?? 0)}
+          <span className="text-muted-foreground"> de {n(item.valid)}</span>
+          {item.percent !== null && (
+            <span className="ml-2 inline-block w-10 text-muted-foreground">
+              {item.percent} %
+            </span>
+          )}
+        </p>
+      )}
+    </li>
   );
 }
 

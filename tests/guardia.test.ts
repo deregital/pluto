@@ -12,7 +12,13 @@ import {
   isAllowedEmail,
 } from "@/server/security/allowed-users";
 import { rankCandidateDomains } from "@/server/services/guardia/instances";
-import { entryBars, formatAgo } from "@/server/services/guardia/tonight";
+import type { NightMetrics } from "@/server/services/guardia/instance-api";
+import {
+  buildNights,
+  entryBars,
+  formatAgo,
+  shortEventNames,
+} from "@/server/services/guardia/tonight";
 
 describe("isAllowedEmail", () => {
   const entries = getAllowedEmailEntries(" Ana@Ejemplo.com , @deregital.com ,");
@@ -113,5 +119,157 @@ describe("formatAgo", () => {
       formatAgo(new Date(now.getTime() - 125 * 60_000), now),
       "hace 2 h 5 min",
     );
+  });
+});
+
+describe("buildNights", () => {
+  const metrics = (
+    valid: number,
+    entered: number,
+    minute: string,
+  ): NightMetrics => ({
+    event: {
+      id: "x",
+      slug: "x",
+      name: "x",
+      startingDate: null,
+      endingDate: null,
+      inviteCondition: "INVITATION",
+    },
+    asOf: minute,
+    tickets: {
+      valid,
+      sold: 0,
+      entered,
+      pending: valid - entered,
+      scannedOutsideWindow: 0,
+    },
+    organizers: { valid: 1, entered: 1 },
+    unpaid: { mercadoPago: 0, transfer: 0, checkout: 0, other: 0 },
+    raised: 0,
+    firstEntryAt: minute,
+    lastEntryAt: entered > 0 ? minute : null,
+    byTicketType: [],
+    entriesPerMinute: entered > 0 ? [{ minute, entries: entered }] : [],
+  });
+  const row = (
+    tenant: string,
+    eventId: string,
+    startsAt: string,
+    result: NightMetrics | string,
+    locationName: string | null = "AMERIKA",
+  ) => ({
+    event: {
+      eventId,
+      slug: eventId,
+      name: `Evento ${eventId}`,
+      startsAt: new Date(startsAt),
+      endsAt: new Date(new Date(startsAt).getTime() + 6 * 3_600_000),
+      locationName,
+      goneAt: null,
+    },
+    tenant: {
+      slug: tenant,
+      name: tenant.toUpperCase(),
+      url: `https://${tenant}.test`,
+    },
+    instance: { id: "inst", name: "inst" },
+    metrics: result,
+  });
+  const now = new Date("2026-11-25T03:52:00.000Z");
+
+  it("junta los eventos de una productora en una noche, aunque empiecen después de medianoche", () => {
+    const nights = buildNights(
+      [
+        row(
+          "egresas",
+          "a",
+          "2026-11-25T02:50:00Z",
+          metrics(500, 200, "2026-11-25T03:30:00.000Z"),
+        ),
+        row(
+          "egresas",
+          "b",
+          "2026-11-25T03:10:00Z",
+          metrics(300, 100, "2026-11-25T03:40:00.000Z"),
+        ),
+        row(
+          "egresas",
+          "c",
+          "2026-11-25T02:59:00Z",
+          metrics(0, 0, "2026-11-25T03:00:00.000Z"),
+        ),
+        row(
+          "egresas",
+          "d",
+          "2026-11-25T02:59:00Z",
+          "La base de la productora no respondió.",
+        ),
+        row(
+          "otra",
+          "e",
+          "2026-11-25T01:00:00Z",
+          metrics(50, 40, "2026-11-25T02:00:00.000Z"),
+          null,
+        ),
+      ],
+      now,
+    );
+
+    assert.deepEqual(
+      nights.map((night) => night.tenantName),
+      ["OTRA", "EGRESAS"],
+    );
+    const egresas = nights[1];
+    assert.equal(egresas.eventCount, 4);
+    assert.equal(egresas.locationName, "AMERIKA");
+    assert.equal(egresas.state, "live");
+    assert.equal(egresas.metrics?.valid, 800);
+    assert.equal(egresas.metrics?.entered, 300);
+    assert.equal(egresas.metrics?.organizers.valid, 3);
+    assert.deepEqual(
+      egresas.events.map((event) => [
+        event.name,
+        event.valid,
+        event.error !== null,
+      ]),
+      [
+        ["Evento a", 500, false],
+        ["Evento b", 300, false],
+        ["Evento d", null, true],
+      ],
+    );
+    assert.equal(egresas.emptyEvents, 1);
+    assert.equal(nights[0].locationName, null);
+  });
+});
+
+describe("shortEventNames", () => {
+  it("saca el comienzo que repite la mayoría y deja los demás enteros", () => {
+    assert.deepEqual(
+      shortEventNames([
+        "Egresas 2026 - BEA",
+        "Egresas 2026 - BHS",
+        "Egresas 2026 - CARLOS STEEB",
+        "24 de NOV: CARLOS STEEB en AMERIKA",
+      ]),
+      ["BEA", "BHS", "CARLOS STEEB", "24 de NOV: CARLOS STEEB en AMERIKA"],
+    );
+    assert.deepEqual(
+      shortEventNames([
+        "BATUCADA",
+        "BATUCADA | Piaget",
+        "BATUCADA | Siegel tarde",
+      ]),
+      ["BATUCADA", "Piaget", "Siegel tarde"],
+    );
+  });
+
+  it("no toca nombres sin un comienzo compartido", () => {
+    assert.deepEqual(shortEventNames(["Viernes", "Sábado"]), [
+      "Viernes",
+      "Sábado",
+    ]);
+    assert.deepEqual(shortEventNames(["Fiesta - A"]), ["Fiesta - A"]);
   });
 });

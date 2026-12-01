@@ -58,33 +58,55 @@ const METRICS_ERRORS: Record<string, string> = {
 
 export type NightState = "live" | "upcoming" | "ended";
 
-export type TonightNight = {
+export type NightSummary = {
+  valid: number;
+  entered: number;
+  pending: number;
+  percent: number;
+  last10Minutes: number;
+  lastEntryLabel: string;
+  organizers: { valid: number; entered: number };
+  unpaid: number;
+  scannedOutsideWindow: number;
+  bars: { label: string; entries: number }[];
+  bucketMinutes: number;
+};
+
+/** Un evento de la noche (en Egresas, una escuela; en otras, un grupo). */
+export type TonightEvent = {
   key: string;
   name: string;
+  /** El nombre sin el comienzo que repiten los demás eventos de la noche. */
+  label: string;
+  adminUrl: string;
+  valid: number | null;
+  entered: number | null;
+  percent: number | null;
+  error: string | null;
+  gone: boolean;
+};
+
+/**
+ * Una noche de una productora: todos sus eventos que empiezan el mismo día
+ * (los que empiezan después de medianoche cuentan para la noche anterior).
+ */
+export type TonightNight = {
+  key: string;
   tenantName: string;
   instanceName: string;
-  adminUrl: string;
   timeLabel: string;
+  /** El lugar, si todos los eventos comparten uno. */
+  locationName: string | null;
   state: NightState;
   /** "en 3 h 20 min" para las que no empezaron. */
   startsInLabel: string | null;
-  gone: boolean;
-  /** Una noche con venta que no está publicada en la ticketera. */
-  unpublished: boolean;
-  error: string | null;
-  metrics: {
-    valid: number;
-    entered: number;
-    pending: number;
-    percent: number;
-    last10Minutes: number;
-    lastEntryLabel: string;
-    organizers: { valid: number; entered: number };
-    unpaid: number;
-    scannedOutsideWindow: number;
-    bars: { label: string; entries: number }[];
-    bucketMinutes: number;
-  } | null;
+  /** Los que tienen entradas o algo que avisar, de más a menos entradas. */
+  events: TonightEvent[];
+  /** Eventos sin entradas, que no se listan. */
+  emptyEvents: number;
+  eventCount: number;
+  /** Suma de los eventos con métricas; null si ninguno respondió. */
+  metrics: NightSummary | null;
 };
 
 export type TonightBoard = {
@@ -188,12 +210,17 @@ export function entryBars(
   return { bars, bucketMinutes };
 }
 
+type SummaryInput = Pick<
+  NightMetrics,
+  "tickets" | "organizers" | "unpaid" | "lastEntryAt" | "entriesPerMinute"
+>;
+
 function summarize(
-  metrics: NightMetrics,
+  metrics: SummaryInput,
   startsAt: Date,
   endsAt: Date,
   now: Date,
-): NonNullable<TonightNight["metrics"]> {
+): NightSummary {
   const tenMinutesAgo = now.getTime() - 10 * 60_000;
   const { valid, entered, pending, scannedOutsideWindow } = metrics.tickets;
   return {
@@ -225,6 +252,178 @@ function versionLabel(row: {
   if (!row.commitSha) return "sin dato";
   const sha = row.commitSha.slice(0, 7);
   return row.commitRef ? `${sha} (${row.commitRef})` : sha;
+}
+
+type NightRow = {
+  event: Pick<
+    typeof agendaEvents.$inferSelect,
+    | "eventId"
+    | "slug"
+    | "name"
+    | "startsAt"
+    | "endsAt"
+    | "locationName"
+    | "goneAt"
+  >;
+  tenant: Pick<typeof tenants.$inferSelect, "slug" | "name" | "url">;
+  instance: Pick<typeof instances.$inferSelect, "id" | "name">;
+  /** Las métricas del evento, o por qué no se pudieron leer. */
+  metrics: NightMetrics | string | undefined;
+};
+
+/** La fecha de la noche: lo que empieza antes de las 6 de la mañana es de la anterior. */
+function nightDate(startsAt: Date) {
+  return formatDay(new Date(startsAt.getTime() - 6 * 3_600_000));
+}
+
+function addCounts<T extends Record<string, number>>(total: T, values: T): T {
+  const result = { ...total };
+  for (const key of Object.keys(values) as (keyof T)[]) {
+    result[key] = (total[key] + values[key]) as T[keyof T];
+  }
+  return result;
+}
+
+function mergeMetrics(list: NightMetrics[]): SummaryInput {
+  const [first, ...rest] = list;
+  const perMinute = new Map<string, number>();
+  for (const metrics of list) {
+    for (const { minute, entries } of metrics.entriesPerMinute) {
+      perMinute.set(minute, (perMinute.get(minute) ?? 0) + entries);
+    }
+  }
+  return {
+    tickets: rest.reduce(
+      (total, m) => addCounts(total, m.tickets),
+      first.tickets,
+    ),
+    organizers: rest.reduce(
+      (total, m) => addCounts(total, m.organizers),
+      first.organizers,
+    ),
+    unpaid: rest.reduce((total, m) => addCounts(total, m.unpaid), first.unpaid),
+    lastEntryAt:
+      list
+        .map((metrics) => metrics.lastEntryAt)
+        .filter((value): value is string => value !== null)
+        .sort()
+        .at(-1) ?? null,
+    entriesPerMinute: [...perMinute.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([minute, entries]) => ({ minute, entries })),
+  };
+}
+
+/**
+ * Saca el comienzo que comparte la mayoría de los eventos de una noche
+ * ("Egresas 2026 - BEA" → "BEA"), cortando sólo después de " - ", " | " o ": ".
+ */
+export function shortEventNames(names: string[]) {
+  const separators = [" - ", " – ", " | ", ": "];
+  const candidates = new Map<string, number>();
+  for (const name of new Set(names)) {
+    for (const separator of separators) {
+      let index = name.indexOf(separator);
+      while (index > 0) {
+        const prefix = name.slice(0, index + separator.length);
+        candidates.set(prefix, (candidates.get(prefix) ?? 0) + 1);
+        index = name.indexOf(separator, index + 1);
+      }
+    }
+  }
+  const [prefix] =
+    [...candidates.entries()]
+      .filter(([, count]) => count >= 2 && count > names.length / 2)
+      .sort(([a], [b]) => b.length - a.length)[0] ?? [];
+
+  return names.map((name) => {
+    const rest =
+      prefix && name.startsWith(prefix) ? name.slice(prefix.length).trim() : "";
+    return rest || name;
+  });
+}
+
+/**
+ * Agrupa los eventos en noches (productora + fecha de la noche) y suma sus
+ * métricas. Una noche de Egresas son varias escuelas; la guardia la ve entera.
+ */
+export function buildNights(rows: NightRow[], now: Date): TonightNight[] {
+  const groups = new Map<string, NightRow[]>();
+  for (const row of rows) {
+    const key = `${row.instance.id}|${row.tenant.slug}|${nightDate(row.event.startsAt)}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+
+  const nights = [...groups.entries()].map(([key, group]) => {
+    const startsAt = new Date(
+      Math.min(...group.map((row) => row.event.startsAt.getTime())),
+    );
+    const endsAt = new Date(
+      Math.max(...group.map((row) => row.event.endsAt.getTime())),
+    );
+    const state = nightState(startsAt, endsAt, now);
+    const withMetrics = group
+      .map((row) => row.metrics)
+      .filter(
+        (metrics): metrics is NightMetrics =>
+          metrics !== undefined && typeof metrics !== "string",
+      );
+    const locations = new Set(group.map((row) => row.event.locationName));
+
+    const labels = shortEventNames(group.map((row) => row.event.name));
+    const events: TonightEvent[] = group.map(
+      ({ event, tenant, metrics }, index) => {
+        const ok = metrics && typeof metrics !== "string" ? metrics : null;
+        return {
+          key: `${key}|${event.eventId}`,
+          name: event.name,
+          label: labels[index],
+          adminUrl: `${tenant.url}/admin/event/${event.slug}`,
+          valid: ok?.tickets.valid ?? null,
+          entered: ok?.tickets.entered ?? null,
+          percent:
+            ok && ok.tickets.valid > 0
+              ? Math.round((ok.tickets.entered / ok.tickets.valid) * 100)
+              : null,
+          error: ok
+            ? null
+            : typeof metrics === "string"
+              ? metrics
+              : "Sin métricas.",
+          gone: event.goneAt !== null,
+        };
+      },
+    );
+    const listed = events
+      .filter((item) => item.error || item.gone || (item.valid ?? 0) > 0)
+      .sort((a, b) => (b.valid ?? -1) - (a.valid ?? -1));
+
+    const night: TonightNight = {
+      key,
+      tenantName: group[0].tenant.name,
+      instanceName: group[0].instance.name,
+      timeLabel: timeLabel(startsAt, endsAt, now),
+      locationName: locations.size === 1 ? ([...locations][0] ?? null) : null,
+      state,
+      startsInLabel: state === "upcoming" ? formatIn(startsAt, now) : null,
+      events: listed,
+      emptyEvents: events.length - listed.length,
+      eventCount: events.length,
+      metrics:
+        withMetrics.length > 0
+          ? summarize(mergeMetrics(withMetrics), startsAt, endsAt, now)
+          : null,
+    };
+    return { startsAt, night };
+  });
+
+  return nights
+    .sort(
+      (a, b) =>
+        a.startsAt.getTime() - b.startsAt.getTime() ||
+        a.night.tenantName.localeCompare(b.night.tenantName),
+    )
+    .map(({ night }) => night);
 }
 
 export async function getTonightBoard(now = new Date()): Promise<TonightBoard> {
@@ -310,34 +509,15 @@ export async function getTonightBoard(now = new Date()): Promise<TonightBoard> {
     },
   );
 
-  const nights: TonightNight[] = rows.map(({ event, tenant, instance }) => {
-    const key = `${instance.id}|${tenant.slug}|${event.eventId}`;
-    const metrics = metricsByKey.get(key);
-    const state = nightState(event.startsAt, event.endsAt, now);
-    return {
-      key,
-      name: event.name,
-      tenantName: tenant.name,
-      instanceName: instance.name,
-      adminUrl: `${tenant.url}/admin/event/${event.slug}`,
-      timeLabel: timeLabel(event.startsAt, event.endsAt, now),
-      state,
-      startsInLabel:
-        state === "upcoming" ? formatIn(event.startsAt, now) : null,
-      gone: event.goneAt !== null,
-      unpublished: !event.isActive && event.inviteCondition !== "INVITATION",
-      error:
-        typeof metrics === "string"
-          ? metrics
-          : metrics
-            ? null
-            : "Sin métricas.",
-      metrics:
-        metrics && typeof metrics !== "string"
-          ? summarize(metrics, event.startsAt, event.endsAt, now)
-          : null,
-    };
-  });
+  const nights = buildNights(
+    rows.map((row) => ({
+      ...row,
+      metrics: metricsByKey.get(
+        `${row.instance.id}|${row.tenant.slug}|${row.event.eventId}`,
+      ),
+    })),
+    now,
+  );
 
   const live = nights.filter((night) => night.state === "live");
   return {
