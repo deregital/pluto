@@ -11,6 +11,7 @@ import {
   getAllowedEmailEntries,
   isAllowedEmail,
 } from "@/server/security/allowed-users";
+import { hasSuspiciousEnd, nightDayOf, nightEnd } from "@/lib/nights";
 import { rankCandidateDomains } from "@/server/services/guardia/instances";
 import type { NightMetrics } from "@/server/services/guardia/instance-api";
 import {
@@ -271,5 +272,55 @@ describe("shortEventNames", () => {
       "Sábado",
     ]);
     assert.deepEqual(shortEventNames(["Fiesta - A"]), ["Fiesta - A"]);
+  });
+});
+
+describe("noches de un solo día", () => {
+  const start = new Date("2026-12-02T02:45:00.000Z"); // 1/12 23:45 en Argentina
+
+  it("lo que empieza de madrugada es de la noche anterior", () => {
+    assert.equal(
+      nightDayOf(new Date("2026-12-02T05:30:00.000Z")).toISOString(),
+      "2026-12-01T23:30:00.000Z",
+    );
+  });
+
+  it("un fin cargado un mes después no estira la noche", () => {
+    const typo = new Date("2027-01-02T09:00:00.000Z"); // 02/01 en vez de 02/12
+    assert.equal(
+      nightEnd(start, typo).toISOString(),
+      "2026-12-03T02:45:00.000Z",
+    );
+    assert.equal(hasSuspiciousEnd(start, typo), true);
+    const ok = new Date("2026-12-02T09:00:00.000Z");
+    assert.equal(nightEnd(start, ok).toISOString(), ok.toISOString());
+    assert.equal(hasSuspiciousEnd(start, ok), false);
+  });
+
+  it("en el tablero, esa noche termina al día siguiente y avisa la fecha", () => {
+    const row = {
+      event: {
+        eventId: "venta",
+        slug: "venta",
+        name: "1 de DIC en AMERIKA",
+        startsAt: start,
+        endsAt: new Date("2027-01-02T09:00:00.000Z"),
+        locationName: "AMERIKA",
+        goneAt: null,
+      },
+      tenant: { slug: null, name: "Egresas", url: "https://egresas.test" },
+      instance: { id: "egresas", name: "egresas-tickets" },
+      metrics: "Sin métricas.",
+    };
+
+    const [live] = buildNights([row], new Date("2026-12-02T04:00:00.000Z"));
+    assert.equal(live.state, "live");
+    assert.match(
+      live.events[0].endWarning ?? "",
+      /^Termina el .* revisá la fecha de fin\.$/,
+    );
+
+    const nextWeek = buildNights([row], new Date("2026-12-09T04:00:00.000Z"));
+    assert.deepEqual(nextWeek, [], "una semana después ya no aparece");
   });
 });
