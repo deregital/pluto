@@ -60,6 +60,10 @@ import {
   startRun,
 } from "@/server/services/guardia/runs";
 import { sendRoundToWhatsapp } from "@/server/services/guardia/whatsapp";
+import {
+  evaluateSystemLayer,
+  systemNightsFrom,
+} from "@/server/services/guardia/system-layer";
 
 export { formatAgo };
 
@@ -824,6 +828,18 @@ export async function getTonightBoard(
   // La vuelta de control: guardar cada noche y evaluar las reglas. Si falla, la
   // vuelta queda como fallida; el tablero de quien mira no escribe nada.
   if (options.persist) {
+    // La capa de sistema (PostHog) corre mientras se guardan las noches.
+    const system = evaluateSystemLayer(
+      systemNightsFrom(
+        analyzed.map(({ night, analysis }) => ({
+          night,
+          state: stateAfterAnalysis(night, analysis),
+        })),
+        rows,
+        tests,
+      ),
+      now,
+    );
     await saveNights(
       analyzed.flatMap(({ night, analysis }) =>
         night.record
@@ -873,6 +889,9 @@ export async function getTonightBoard(
     );
     findings.push(...agenda.findings);
     evaluated.push(...agenda.evaluated);
+    const systemResult = await system;
+    findings.push(...systemResult.findings);
+    evaluated.push(...systemResult.evaluated);
     await recordFindings(findings, evaluated, now);
     await resolveAlertsOfOtherNights(
       nights.map((night) => night.key),

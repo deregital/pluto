@@ -51,6 +51,12 @@ redeploys.
   tickets) and test instances send nothing. Off unless `GUARDIA_WHATSAPP` says
   so; `GET /api/guardia/whatsapp/prueba` (with `CRON_SECRET`) sends a test
   message. What was sent is kept in `whatsapp_messages`.
+
+  history of previous nights once a day. Instances only return totals. With
+  PostHog configured, the control round also runs a system layer that only
+  Pluto sees: door phones without their ticket list, scans that don't upload,
+  a lagging scanner, bursts of rejected scans, normal mode at the door, paid
+  orders without tickets and invitations that keep failing.
 - 🔁 **Credentials webhook** — an HMAC-signed `POST /api/credentials` endpoint to
   configure a project's Mercado Pago credentials by hostname and redeploy.
 
@@ -107,6 +113,9 @@ documents what each variable is for. At a glance:
 | `CRON_SECRET` | Secret Vercel sends to the guardia schedules. |
 | `GUARDIA_WHATSAPP` | `off` (default), `test` (test group) or `on` (guardia group, production only). |
 | `HERMES_URL` / `HERMES_AUDIENCE` | Hermes v2 base URL; the OIDC audience defaults to its origin. |
+
+| `POSTHOG_PERSONAL_API_KEY` / `POSTHOG_PROJECT_ID` | Optional. PostHog personal API key with the "Query Read" scope, and the project it reads, for the guardia's system layer. Without them that layer is off. |
+| `POSTHOG_API_HOST` | Optional. PostHog's API host; defaults to `https://us.posthog.com`. |
 
 ## Available scripts
 
