@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
 
 import type { Finding } from "@/lib/guardia-rules";
 import { nightEnd } from "@/lib/nights";
@@ -8,11 +8,15 @@ import { getDb, type PlutoDb } from "@/server/db";
 import {
   agendaEvents,
   instances,
-  syncRuns,
   tenants,
   type SyncFailure,
 } from "@/server/db/schema";
 import { recordFindings } from "@/server/services/guardia/alerts";
+import {
+  finishRun,
+  runFailure,
+  startRun,
+} from "@/server/services/guardia/runs";
 import {
   fetchInstanceAgenda,
   InstanceApiError,
@@ -327,7 +331,9 @@ async function storeAgenda(
 }
 
 export type AgendaSyncSummary = {
-  runId: number;
+  runId: number | null;
+  /** Ya había otra lectura de la agenda corriendo: ésta no hizo nada. */
+  skipped: boolean;
   instancesOk: number;
   instancesFailed: number;
   eventsSeen: number;
@@ -336,17 +342,50 @@ export type AgendaSyncSummary = {
 
 /**
  * Una vuelta de la agenda: le pregunta a cada instalación qué eventos tiene en
- * la ventana y lo guarda. Una instalación que falla no frena a las demás.
+ * la ventana y lo guarda. Una instalación que falla no frena a las demás. Si
+ * no se puede ni saber cuáles son las instalaciones, la vuelta queda como
+ * fallida: una agenda vacía no es una agenda leída.
  */
 export async function syncAgenda(now = new Date()): Promise<AgendaSyncSummary> {
+  const runId = await startRun("agenda", now);
+  if (runId === null) {
+    return {
+      runId: null,
+      skipped: true,
+      instancesOk: 0,
+      instancesFailed: 0,
+      eventsSeen: 0,
+      failures: [],
+    };
+  }
+
+  try {
+    const summary = await readAllAgendas(now);
+    await finishRun(runId, summary);
+    return { runId, skipped: false, ...summary };
+  } catch (error) {
+    await finishRun(runId, {
+      failures: [runFailure("Vercel", error)],
+    }).catch((finishError) =>
+      console.error("[guardia/agenda] Unable to close the run", {
+        error: finishError,
+      }),
+    );
+    throw error;
+  }
+}
+
+async function readAllAgendas(now: Date) {
   const db = getDb();
   const window = agendaWindow(now);
-  const [run] = await db
-    .insert(syncRuns)
-    .values({ kind: "agenda", startedAt: now })
-    .returning({ id: syncRuns.id });
-
   const guardiaInstances = await getGuardiaInstances();
+  // Vercel siempre tiene instalaciones: cero quiere decir que no se pudieron
+  // listar, y entonces no hay que dar la agenda por leída.
+  if (guardiaInstances.length === 0) {
+    throw new Error(
+      "Vercel no devolvió ninguna instalación: no se pudo leer la agenda.",
+    );
+  }
   const known =
     guardiaInstances.length === 0
       ? []
@@ -423,24 +462,10 @@ export async function syncAgenda(now = new Date()): Promise<AgendaSyncSummary> {
     },
   );
 
-  const summary = {
-    runId: run.id,
+  return {
     instancesOk: results.filter((result) => result.ok).length,
     instancesFailed: results.filter((result) => !result.ok).length,
     eventsSeen: results.reduce((total, result) => total + result.eventsSeen, 0),
     failures: results.flatMap((result) => result.failures),
   };
-
-  await db
-    .update(syncRuns)
-    .set({
-      finishedAt: sql`now()`,
-      instancesOk: summary.instancesOk,
-      instancesFailed: summary.instancesFailed,
-      eventsSeen: summary.eventsSeen,
-      failures: summary.failures,
-    })
-    .where(eq(syncRuns.id, run.id));
-
-  return summary;
 }

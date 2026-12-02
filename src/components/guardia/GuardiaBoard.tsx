@@ -46,8 +46,23 @@ export default function GuardiaBoard({ board }: { board: TonightBoard }) {
     <div className="flex flex-col gap-6">
       <p className="-mt-4 text-sm text-muted-foreground">
         Actualizado {board.generatedAtLabel} · agenda{" "}
-        {board.agenda.lastRunLabel ?? "sin leer"}
+        {board.agenda.lastRunLabel ?? "sin leer"} · avisos{" "}
+        {board.round.lastRunLabel ?? "sin revisar"}
       </p>
+
+      {board.round.stale && (
+        <p className="flex items-start gap-2 text-sm text-destructive">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            La vuelta de control no corre{" "}
+            {board.round.lastRunLabel
+              ? `desde ${board.round.lastRunLabel}`
+              : "todavía"}
+            : los números se ven en vivo, pero los avisos no se están
+            revisando.
+          </span>
+        </p>
+      )}
 
       <section
         aria-label="Totales de las noches en curso"

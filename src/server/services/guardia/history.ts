@@ -1,10 +1,10 @@
-import { and, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
 
 import { buildNightRecord } from "@/lib/night-record";
 import { nightEnd } from "@/lib/nights";
 import { isoDate, nightDateKey } from "@/lib/time";
 import { mapWithConcurrency } from "@/lib/utils";
-import { getDb } from "@/server/db";
+import { getDb, type PlutoDb } from "@/server/db";
 import { instances, syncRuns, type SyncFailure } from "@/server/db/schema";
 import { storeTenantEvents } from "@/server/services/guardia/agenda-sync";
 import {
@@ -21,6 +21,11 @@ import {
   type NightToSave,
   saveNights,
 } from "@/server/services/guardia/nights-store";
+import {
+  finishRun,
+  runFailure,
+  startRun,
+} from "@/server/services/guardia/runs";
 import { shortEventNames } from "@/server/services/guardia/tonight";
 
 /**
@@ -96,11 +101,41 @@ export async function syncHistory(
     }
   }
 
-  const [run] = await db
-    .insert(syncRuns)
-    .values({ kind: "history", startedAt: now })
-    .returning({ id: syncRuns.id });
+  // Con otra lectura del historial corriendo, ésta no hace nada.
+  const runId = await startRun("history", now);
+  if (runId === null) {
+    return { instancesOk: 0, instancesFailed: 0, nightsSaved: 0 };
+  }
 
+  try {
+    const summary = await readHistory(db, due, now);
+    await finishRun(runId, {
+      instancesOk: summary.instancesOk,
+      instancesFailed: summary.instancesFailed,
+      eventsSeen: summary.nightsSaved,
+      failures: summary.failures,
+    });
+    return {
+      instancesOk: summary.instancesOk,
+      instancesFailed: summary.instancesFailed,
+      nightsSaved: summary.nightsSaved,
+    };
+  } catch (error) {
+    await finishRun(runId, { failures: [runFailure("Pluto", error)] }).catch(
+      (finishError) =>
+        console.error("[guardia/history] Unable to close the run", {
+          error: finishError,
+        }),
+    );
+    throw error;
+  }
+}
+
+async function readHistory(
+  db: PlutoDb,
+  due: (typeof instances.$inferSelect)[],
+  now: Date,
+) {
   const range = historyRange(now);
   const refreshSince = isoDate(
     new Date(now.getTime() - REFRESH_RECENT_DAYS * 24 * 3_600_000),
@@ -225,23 +260,10 @@ export async function syncHistory(
     }
   });
 
-  const summary = {
+  return {
     instancesOk: results.filter((result) => result.ok).length,
     instancesFailed: results.filter((result) => !result.ok).length,
     nightsSaved: results.reduce((total, result) => total + result.nightsSaved, 0),
+    failures: results.flatMap((result) => (!result.ok ? [result.failure] : [])),
   };
-  await db
-    .update(syncRuns)
-    .set({
-      finishedAt: sql`now()`,
-      instancesOk: summary.instancesOk,
-      instancesFailed: summary.instancesFailed,
-      eventsSeen: summary.nightsSaved,
-      failures: results.flatMap((result) =>
-        !result.ok ? [result.failure] : [],
-      ),
-    })
-    .where(eq(syncRuns.id, run.id));
-
-  return summary;
 }
