@@ -191,6 +191,68 @@ export const guardiaAlerts = pgTable(
   ],
 );
 
+/**
+ * Lo que la guardia mandó (o intentó mandar) por WhatsApp a Hermes, y las
+ * guardias que abrió allá. Con esto el ritmo (un resumen cada 10 minutos, un
+ * "sigue" cada 15), el "resuelto" y la guardia de cada noche sobreviven entre
+ * vueltas, y el id de Hermes queda para que un diagnóstico después pueda
+ * responder citando la alerta. Sólo totales y estados, nunca datos de
+ * compradores.
+ */
+export const whatsappMessages = pgTable(
+  "whatsapp_messages",
+  {
+    id: serial("id").primaryKey(),
+    /** Destino, tipo y sujeto: cada envío se hace una sola vez. */
+    sendKey: text("send_key").notNull(),
+    /** `guardia` (el grupo de verdad) o `guardia-test`. */
+    destino: text("destino").notNull(),
+    kind: text("kind", {
+      enum: [
+        "pre-apertura",
+        "resumen",
+        "alerta",
+        "sigue",
+        "resuelto",
+        "cierre",
+        "guardia",
+        "fin-guardia",
+      ],
+    }).notNull(),
+    nightKey: text("night_key"),
+    alertId: integer("alert_id").references(() => guardiaAlerts.id, {
+      onDelete: "set null",
+    }),
+    /** El cuerpo tal cual se mandó: un reintento manda exactamente lo mismo. */
+    nivel: text("nivel", { enum: ["info", "alerta", "critico"] }),
+    titulo: text("titulo"),
+    texto: text("texto"),
+    /** La guardia de Hermes con la que salió (o la que se cerró). */
+    guardiaId: text("guardia_id"),
+    respondeA: text("responde_a"),
+    /** El id de Hermes: `m_…` de un mensaje, `g_…` de una guardia abierta. */
+    hermesId: text("hermes_id"),
+    status: text("status", { enum: ["pending", "sent", "failed"] })
+      .default("pending")
+      .notNull(),
+    /** El `codigo` de Hermes (o `sin_respuesta`) del último intento fallido. */
+    error: text("error"),
+    attempts: integer("attempts").default(1).notNull(),
+    createdAt: timestamptz("created_at").notNull(),
+    updatedAt: timestamptz("updated_at").notNull(),
+    sentAt: timestamptz("sent_at"),
+  },
+  (table) => [
+    unique("whatsapp_messages_send_key_unique").on(table.sendKey),
+    index("whatsapp_messages_night_idx").on(table.nightKey),
+    index("whatsapp_messages_alert_idx").on(table.alertId),
+    index("whatsapp_messages_destino_created_idx").on(
+      table.destino,
+      table.createdAt,
+    ),
+  ],
+);
+
 export type SyncFailure = { instanceId: string; name: string; error: string };
 
 /**
