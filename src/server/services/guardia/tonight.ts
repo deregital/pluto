@@ -4,6 +4,7 @@ import {
   evaluateInstance,
   evaluateNight,
   type Finding,
+  looksLikeNaturalEnd,
 } from "@/lib/guardia-rules";
 import {
   describeProjection,
@@ -13,6 +14,7 @@ import {
   buildNightRecord,
   doorOpenedAt,
   entriesInLast,
+  type NightProjection,
   type NightRecord,
   projectNight,
 } from "@/lib/night-record";
@@ -42,6 +44,7 @@ import {
 } from "@/server/services/guardia/metrics-fetch";
 import {
   getHistoryFor,
+  getStoredNights,
   historyId,
   nightHref,
   nightKey,
@@ -63,8 +66,12 @@ export { formatAgo };
 const HOURS_AHEAD = 18;
 const HOURS_AFTER_END = 2;
 const MAX_BARS = 36;
-/** Una noche cierra con 30 minutos sin ingresos después de su fin. */
+/** Una noche cierra con 30 minutos sin ingresos (ver `isNightClosed`). */
 const CLOSE_AFTER_QUIET_MINUTES = 30;
+/** Con la puerta abierta, dos horas sin ingresos cierran la noche igual. */
+const CLOSE_ANYWAY_AFTER_QUIET_MINUTES = 120;
+/** Una noche cerrada se ve en el tablero hasta 2 horas después de su último ingreso. */
+const HOURS_SHOWN_AFTER_LAST_ENTRY = 2;
 const MINUTE = 60_000;
 
 export type NightState = "live" | "upcoming" | "ended";
@@ -191,19 +198,46 @@ export function nightState(startsAt: Date, endsAt: Date, now: Date): NightState 
   return "live";
 }
 
-/** Cerrada: terminó y hace media hora que no entra nadie. */
-export function isNightClosed(
-  endsAt: Date,
-  record: Pick<NightRecord, "lastEntryAt"> | null,
-  now: Date,
-) {
-  const quietSince = Math.max(
-    endsAt.getTime(),
-    record?.lastEntryAt ? new Date(record.lastEntryAt).getTime() : 0,
-  );
-  return (
+/**
+ * Cerrada, como en la guardia de antes: media hora sin ingresos, siempre que
+ * el corte parezca el final de la noche (`looksLikeNaturalEnd`). Si no lo
+ * parece (la puerta trabada), cierra igual con dos horas sin ingresos. Pasada
+ * la hora de fin, alcanza con media hora sin ingresos, haya entrado alguien o
+ * no. Los escaneos de prueba de la tarde no cuentan: la puerta tiene que haber
+ * abierto cerca de la hora de inicio.
+ */
+export function isNightClosed({
+  startsAt,
+  endsAt,
+  record,
+  projection = null,
+  now,
+}: {
+  startsAt: Date;
+  endsAt: Date;
+  record: Pick<NightRecord, "lastEntryAt" | "tickets" | "entriesPerMinute"> | null;
+  projection?: NightProjection | null;
+  now: Date;
+}) {
+  const lastEntry = record?.lastEntryAt ? new Date(record.lastEntryAt) : null;
+  const quietSince = Math.max(endsAt.getTime(), lastEntry?.getTime() ?? 0);
+  if (
     now.getTime() > endsAt.getTime() &&
     now.getTime() - quietSince >= CLOSE_AFTER_QUIET_MINUTES * MINUTE
+  ) {
+    return true;
+  }
+
+  if (!record || !lastEntry || now < startsAt) return false;
+  const opened = doorOpenedAt(record.entriesPerMinute, record.tickets.valid);
+  if (!opened || opened.getTime() < startsAt.getTime() - 60 * MINUTE) {
+    return false;
+  }
+  const quiet = (now.getTime() - lastEntry.getTime()) / MINUTE;
+  if (quiet >= CLOSE_ANYWAY_AFTER_QUIET_MINUTES) return true;
+  return (
+    quiet >= CLOSE_AFTER_QUIET_MINUTES &&
+    looksLikeNaturalEnd(record, projection, lastEntry)
   );
 }
 
@@ -400,6 +434,20 @@ export function boardQueryRange(now: Date) {
   };
 }
 
+/** Una noche cerrada hace rato: ya no se muestra ni se le pregunta nada. */
+export function isDoneOnBoard(
+  stored: Pick<StoredNight, "closedAt" | "record"> | undefined,
+  now: Date,
+) {
+  const lastEntry = stored?.record.lastEntryAt;
+  return Boolean(
+    stored?.closedAt &&
+      lastEntry &&
+      now.getTime() - new Date(lastEntry).getTime() >=
+        HOURS_SHOWN_AFTER_LAST_ENTRY * 3_600_000,
+  );
+}
+
 /**
  * Agrupa los eventos en noches (productora + fecha de la noche) y suma sus
  * métricas. Una noche de Egresas son varias escuelas; la guardia la ve entera.
@@ -544,35 +592,65 @@ export function analyzeNight(
   history: StoredNight[],
   now: Date,
 ) {
-  const closed =
-    night.record !== null &&
-    isNightClosed(new Date(night.endsAt), night.record, now);
+  // La proyección dice si el corte de la puerta es el final de la noche.
   const projection =
-    night.record && !closed && night.state !== "ended"
+    night.record && night.state !== "ended"
       ? projectNight(
           night.record,
           history.map((row) => row.record),
           now,
         )
       : null;
+  const closed =
+    night.record !== null &&
+    isNightClosed({
+      startsAt: new Date(night.startsAt),
+      endsAt: new Date(night.endsAt),
+      record: night.record,
+      projection,
+      now,
+    });
   return {
     closed,
-    projection,
+    projection: closed ? null : projection,
     typicalOpenDelayMinutes: typicalOpenDelay(history),
   };
+}
+
+/** Cerrada, la noche ya no está en curso aunque falte para su hora de fin. */
+export function stateAfterAnalysis(
+  night: Pick<TonightNight, "state">,
+  analysis: { closed: boolean },
+): NightState {
+  return analysis.closed ? "ended" : night.state;
+}
+
+/**
+ * Si una noche que había cerrado volvió a tener ingresos: cuándo había
+ * cerrado y cuántos entraron desde lo guardado.
+ */
+export function reopenedSince(
+  stored: Pick<StoredNight, "closedAt" | "record"> | undefined,
+  night: Pick<TonightNight, "record">,
+  analysis: { closed: boolean },
+) {
+  if (!stored?.closedAt || analysis.closed || !night.record) return null;
+  const more = night.record.tickets.entered - stored.record.tickets.entered;
+  return more > 0 ? { closedAt: stored.closedAt, more } : null;
 }
 
 export function findingsForNight(
   night: TonightNight,
   analysis: ReturnType<typeof analyzeNight>,
   now: Date,
+  reopened: { closedAt: Date; more: number } | null = null,
 ) {
   return evaluateNight(
     {
       key: night.key,
       instanceId: night.instanceId,
       tenantName: night.tenantName,
-      state: night.state,
+      state: stateAfterAnalysis(night, analysis),
       startsAt: new Date(night.startsAt),
       endsAt: new Date(night.endsAt),
       eventCount: night.eventCount,
@@ -583,6 +661,7 @@ export function findingsForNight(
       projection: analysis.projection,
       typicalOpenDelayMinutes: analysis.typicalOpenDelayMinutes,
       closed: analysis.closed,
+      reopened,
     },
     now,
   );
@@ -624,8 +703,21 @@ export async function getTonightBoard(
   ]);
 
   // Sólo los eventos de las noches del tablero, y no los que salieron de la
-  // agenda: a las instalaciones no se les pregunta de más.
-  const rows = rowsOfBoardNights(candidates, now);
+  // agenda: a las instalaciones no se les pregunta de más. Una noche que ya
+  // cerró sale del tablero 2 horas después de su último ingreso; si después
+  // entra alguien, lo levanta la relectura del historial.
+  const boardRows = rowsOfBoardNights(candidates, now);
+  const stored = await getStoredNights([
+    ...groupIntoNights(boardRows).keys(),
+  ]).catch((error) => {
+    console.error("[guardia/tonight] Unable to read the saved nights", {
+      error,
+    });
+    return new Map<string, StoredNight>();
+  });
+  const rows = [...groupIntoNights(boardRows).entries()]
+    .filter(([key]) => !isDoneOnBoard(stored.get(key), now))
+    .flatMap(([, group]) => group);
   const metricsByKey = await fetchMetricsFor(
     rows
       .filter((row) => row.event.goneAt === null)
@@ -695,7 +787,12 @@ export async function getTonightBoard(
     const findings: Finding[] = [];
     const evaluated: string[] = [];
     for (const { night, analysis } of analyzed) {
-      const result = findingsForNight(night, analysis, now);
+      const result = findingsForNight(
+        night,
+        analysis,
+        now,
+        reopenedSince(stored.get(night.key), night, analysis),
+      );
       findings.push(...result.findings);
       evaluated.push(...result.evaluated);
     }
@@ -725,6 +822,7 @@ export async function getTonightBoard(
     delete rest.record;
     return {
       ...(rest as Omit<TonightNight, "record">),
+      state: stateAfterAnalysis(night, analysis),
       colorHex: instanceColor(hues.get(night.instanceId)),
       isTest: isTest(night.instanceId),
       closed: analysis.closed,

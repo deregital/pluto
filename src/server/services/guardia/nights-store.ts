@@ -54,7 +54,7 @@ export type NightToSave = {
 /**
  * Guarda el último resumen de cada noche. Una noche cerrada se puede volver a
  * guardar (por ejemplo, con escaneos que subieron tarde) sin perder cuándo
- * cerró.
+ * cerró; si se guarda abierta (volvió a entrar gente), se reabre.
  */
 export async function saveNights(list: NightToSave[], now: Date) {
   if (list.length === 0) return;
@@ -83,7 +83,12 @@ export async function saveNights(list: NightToSave[], now: Date) {
           then ${nights.record}
           else excluded.record
         end`,
-        closedAt: sql`coalesce(${nights.closedAt}, excluded.closed_at)`,
+        // Cerrada queda con la hora del primer cierre; si volvió a entrar gente,
+        // se reabre y la próxima vez cierra con la hora nueva.
+        closedAt: sql`case
+          when excluded.closed_at is null then null
+          else coalesce(${nights.closedAt}, excluded.closed_at)
+        end`,
         updatedAt: sql`excluded.updated_at`,
       },
     });
