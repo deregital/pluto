@@ -3,6 +3,7 @@ import {
   getPlanetaProjects,
   getProjectProductionDomainNames,
 } from "@/server/services/planeta-projects";
+import { vercelApi } from "@/server/services/vercel-client";
 
 /** A cuántos dominios de un proyecto se prueba por vuelta, como mucho. */
 const MAX_CANDIDATES = 3;
@@ -12,7 +13,33 @@ export type GuardiaInstance = {
   name: string;
   /** URLs base para preguntarle, en orden de preferencia. */
   candidates: string[];
+  /** Su `NEXT_PUBLIC_HUE`; null si no se pudo leer. */
+  hue: number | null;
 };
+
+type ProjectEnv = { id?: string; key: string; target?: string[] | string };
+
+/** El `NEXT_PUBLIC_HUE` de producción del proyecto (el que se ve). */
+async function getProjectHue(projectId: string, env: ProjectEnv[] = []) {
+  const entries = env.filter((item) => item.key === "NEXT_PUBLIC_HUE" && item.id);
+  const entry =
+    entries.find((item) => [item.target].flat().includes("production")) ??
+    entries[0];
+  if (!entry?.id) return null;
+  try {
+    const { value } = await vercelApi
+      .get<{ value: string }>(`v1/projects/${projectId}/env/${entry.id}`)
+      .json();
+    const hue = Number.parseInt(value, 10);
+    return Number.isFinite(hue) ? hue : null;
+  } catch (error) {
+    console.error("[guardia/instances] Unable to read the hue", {
+      projectId,
+      error,
+    });
+    return null;
+  }
+}
 
 function normalizeUrl(value: string) {
   const trimmed = value.trim().replace(/\/+$/, "");
@@ -55,7 +82,12 @@ export async function getGuardiaInstances(): Promise<GuardiaInstance[]> {
       .split(",")
       .map(normalizeUrl)
       .filter(Boolean)
-      .map((url) => ({ id: url, name: new URL(url).host, candidates: [url] }));
+      .map((url) => ({
+        id: url,
+        name: new URL(url).host,
+        candidates: [url],
+        hue: null,
+      }));
   }
 
   const { projects } = await getPlanetaProjects();
@@ -65,5 +97,6 @@ export async function getGuardiaInstances(): Promise<GuardiaInstance[]> {
     candidates: rankCandidateDomains(
       await getProjectProductionDomainNames(project.id),
     ),
+    hue: await getProjectHue(project.id, project.env as ProjectEnv[]),
   }));
 }

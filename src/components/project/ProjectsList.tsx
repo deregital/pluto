@@ -1,14 +1,13 @@
 import ProjectCard from "@/components/project/ProjectCard";
-import type { InstanceSetting } from "@/server/services/guardia/instance-settings";
 import { RouterOutput } from "@/server/trpc";
 
 export default function ProjectsList({
   projects,
-  settings,
+  testIds,
   settingsEnabled,
 }: {
   projects: RouterOutput["vercel"]["getProjects"]["projects"];
-  settings: Record<string, InstanceSetting>;
+  testIds: string[];
   settingsEnabled: boolean;
 }) {
   return (
@@ -17,7 +16,7 @@ export default function ProjectsList({
         <div key={project.id}>
           <ProjectCard
             project={project}
-            setting={settings[project.id] ?? null}
+            isTest={testIds.includes(project.id)}
             settingsEnabled={settingsEnabled}
           />
         </div>

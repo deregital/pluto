@@ -23,10 +23,11 @@ redeploys.
   (Guardia virtual, Calendario, Instancias) and what is happening in each. The
   top bar keeps the same sections and the Pluto logo goes back home. New
   sections are added in `src/components/nav/sections.ts`.
-- 🏷️ **Per-instance settings** (`/instancias`) — a color for each instance
-  (the stripe that identifies it in the calendar and the guardia) and a "de
-  prueba" flag: test instances never count in totals and are hidden unless
-  "Ver pruebas" is on. Stored in Pluto's database; no redeploy needed.
+- 🏷️ **Instance color and test flag** — every instance is shown in its own
+  `NEXT_PUBLIC_HUE` (the same color as its card border), read from Vercel with
+  the agenda. A "De prueba" switch in `/instancias` keeps an instance out of
+  every total and hidden unless the "Pruebas" switch is on. Stored in Pluto's
+  database; no redeploy needed.
 - 🗓️ **Calendario** (`/calendario`) — every night of every tenant of every
   instance, by month or weekend, read live from each instance's agenda, with
   tickets, attendance and money. One pill per tenant-night.

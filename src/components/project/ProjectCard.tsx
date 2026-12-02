@@ -12,8 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { hslToHex } from "@/lib/utils";
-import type { InstanceSetting } from "@/server/services/guardia/instance-settings";
+import { instanceColor } from "@/lib/instance-colors";
 import { RouterOutput } from "@/server/trpc";
 import { trpc } from "@/server/trpc/server";
 import { format } from "date-fns";
@@ -21,11 +20,11 @@ import Link from "next/link";
 
 export default async function ProjectCard({
   project,
-  setting,
+  isTest,
   settingsEnabled,
 }: {
   project: RouterOutput["vercel"]["getProjects"]["projects"][number];
-  setting: InstanceSetting | null;
+  isTest: boolean;
   settingsEnabled: boolean;
 }) {
   if (!project.env) {
@@ -39,7 +38,7 @@ export default async function ProjectCard({
       .filter((ev) => ev.id !== ""),
   });
 
-  const hexColor = hslToHex(parseInt(publicEnv.NEXT_PUBLIC_HUE), 100, 60);
+  const hexColor = instanceColor(publicEnv.NEXT_PUBLIC_HUE);
 
   const deployments = await trpc.vercel.getDeployments({
     projectId: project.id,
@@ -65,7 +64,7 @@ export default async function ProjectCard({
               {publicEnv.NEXT_PUBLIC_INSTANCE_NAME}{" "}
               <span className=" text-slate-500">({project.name})</span>
             </span>
-            {setting?.isTest && (
+            {isTest && (
               <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">
                 Prueba
               </span>
@@ -87,15 +86,11 @@ export default async function ProjectCard({
             Última actualización:{" "}
             {format(project.updatedAt ?? new Date(), "dd/MM/yyyy HH:mm:ss")}
           </p>
-          {setting && (
-            <InstanceSettingsControls
-              instanceId={project.id}
-              instanceName={project.name}
-              color={setting.color}
-              isTest={setting.isTest}
-              enabled={settingsEnabled}
-            />
-          )}
+          <InstanceSettingsControls
+            instanceId={project.id}
+            isTest={isTest}
+            enabled={settingsEnabled}
+          />
           <div className="flex flex-wrap items-center gap-1">
             <LastDeployments
               masterDeployment={masterDeployment}

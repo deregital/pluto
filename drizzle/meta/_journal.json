@@ -15,6 +15,13 @@
       "when": 1796157645705,
       "tag": "0001_guardia_noches_avisos",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796172750560,
+      "tag": "0002_instance_hue",
+      "breakpoints": true
     }
   ]
 }

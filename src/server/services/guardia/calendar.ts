@@ -7,8 +7,9 @@ import { mapWithConcurrency } from "@/lib/utils";
 import { getDb } from "@/server/db";
 import { instances } from "@/server/db/schema";
 import { readAgenda } from "@/server/services/guardia/agenda-sync";
+import { instanceColor } from "@/lib/instance-colors";
 import {
-  getInstanceSettings,
+  getTestInstanceIds,
   isGuardiaDbConfigured,
 } from "@/server/services/guardia/instance-settings";
 import { getGuardiaInstances } from "@/server/services/guardia/instances";
@@ -88,18 +89,20 @@ export async function getCalendarNights({
   const guardiaInstances = (await getGuardiaInstances()).sort((a, b) =>
     a.name.localeCompare(b.name),
   );
-  const settings = await getInstanceSettings(
-    guardiaInstances.map((instance) => instance.id),
-  );
-  const isTest = (id: string) => settings.get(id)?.isTest ?? false;
+  const tests = await getTestInstanceIds();
+  const isTest = (id: string) => tests.has(id);
   const watched = guardiaInstances.filter(
     (instance) => includeTests || !isTest(instance.id),
   );
 
   const lastBaseUrl = new Map<string, string>();
+  // El hue se lee de Vercel; si esta vez no vino, el que guardó la agenda.
+  const hues = new Map(
+    guardiaInstances.map((instance) => [instance.id, instance.hue]),
+  );
   if (isGuardiaDbConfigured() && watched.length > 0) {
     const rows = await getDb()
-      .select({ id: instances.id, baseUrl: instances.baseUrl })
+      .select({ id: instances.id, baseUrl: instances.baseUrl, hue: instances.hue })
       .from(instances)
       .where(
         inArray(
@@ -107,7 +110,10 @@ export async function getCalendarNights({
           watched.map((instance) => instance.id),
         ),
       );
-    for (const row of rows) if (row.baseUrl) lastBaseUrl.set(row.id, row.baseUrl);
+    for (const row of rows) {
+      if (row.baseUrl) lastBaseUrl.set(row.id, row.baseUrl);
+      if (hues.get(row.id) === null) hues.set(row.id, row.hue);
+    }
   }
 
   // Las noches cruzan la medianoche: se piden desde las 6 del primer día
@@ -226,7 +232,7 @@ export async function getCalendarNights({
       href: nightHref(night.key),
       instanceId: night.instanceId,
       instanceName: night.instanceName,
-      colorHex: settings.get(night.instanceId)?.colorHex ?? "",
+      colorHex: instanceColor(hues.get(night.instanceId)),
       isTest: isTest(night.instanceId),
       tenantName: night.tenantName,
       nightDate: night.nightDate,
@@ -258,7 +264,7 @@ export async function getCalendarNights({
     .map((instance) => ({
       id: instance.id,
       name: instance.name,
-      colorHex: settings.get(instance.id)?.colorHex ?? "",
+      colorHex: instanceColor(hues.get(instance.id)),
       isTest: isTest(instance.id),
     }));
 

@@ -5,16 +5,12 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   ExternalLink,
-  FlaskConical,
-  RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect } from "react";
 
-import { syncAgendaNow } from "@/app/actions/guardia";
 import { OpenAlert, Timeline } from "@/components/guardia/Feed";
-import { Button } from "@/components/ui/button";
 import type { ProjectionView } from "@/lib/guardia-labels";
 import { cn } from "@/lib/utils";
 import type {
@@ -36,59 +32,22 @@ const SECTIONS: { state: NightState; title: string }[] = [
 
 export default function GuardiaBoard({ board }: { board: TonightBoard }) {
   const router = useRouter();
-  const [isSyncing, startSync] = useTransition();
-  const [syncError, setSyncError] = useState(false);
 
   useEffect(() => {
     const id = setInterval(() => router.refresh(), REFRESH_MS);
     return () => clearInterval(id);
   }, [router]);
 
-  function readAgenda() {
-    startSync(async () => {
-      try {
-        await syncAgendaNow();
-        setSyncError(false);
-      } catch {
-        setSyncError(true);
-      }
-      router.refresh();
-    });
-  }
-
   const { totals } = board;
   const openAlerts = board.feed.filter((item) => item.open);
   const history = board.feed.filter((item) => !item.open);
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pb-10 pt-24">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-3xl font-semibold tracking-tight">Guardia</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Actualizado {board.generatedAtLabel} · agenda{" "}
-            {board.agenda.lastRunLabel ?? "sin leer"}
-            {syncError && (
-              <span className="text-destructive"> · no se pudo leer</span>
-            )}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant={board.showTests ? "secondary" : "outline"}>
-            <Link
-              href={board.showTests ? "/guardia" : "/guardia?pruebas=1"}
-              aria-pressed={board.showTests}
-            >
-              <FlaskConical aria-hidden />
-              Pruebas
-            </Link>
-          </Button>
-          <Button variant="outline" onClick={readAgenda} disabled={isSyncing}>
-            <RefreshCw className={isSyncing ? "animate-spin" : undefined} />
-            Leer agenda
-          </Button>
-        </div>
-      </header>
+    <div className="flex flex-col gap-6">
+      <p className="-mt-4 text-sm text-muted-foreground">
+        Actualizado {board.generatedAtLabel} · agenda{" "}
+        {board.agenda.lastRunLabel ?? "sin leer"}
+      </p>
 
       <section
         aria-label="Totales de las noches en curso"
@@ -196,7 +155,7 @@ export default function GuardiaBoard({ board }: { board: TonightBoard }) {
           </ul>
         </section>
       )}
-    </main>
+    </div>
   );
 }
 

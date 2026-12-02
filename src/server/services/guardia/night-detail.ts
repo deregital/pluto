@@ -12,6 +12,7 @@ import {
   nightHighlights,
   type NightRecord,
 } from "@/lib/night-record";
+import { instanceColor } from "@/lib/instance-colors";
 import {
   formatClock,
   formatLongDay,
@@ -27,7 +28,7 @@ import {
   readAgenda,
 } from "@/server/services/guardia/agenda-sync";
 import { type FeedItem, getFeed } from "@/server/services/guardia/alerts";
-import { getInstanceSettings } from "@/server/services/guardia/instance-settings";
+import { getTestInstanceIds } from "@/server/services/guardia/instance-settings";
 import {
   fetchMetricsFor,
   metricsKey,
@@ -296,7 +297,7 @@ export async function getNightDetail(
     // vieja y sin cerrar): se lee la agenda de ese día, una vez.
     try {
       const { agenda } = await readAgenda(
-        { id: instance.id, name: instance.name, candidates: [] },
+        { candidates: [] },
         instance.baseUrl,
         range,
       );
@@ -353,11 +354,10 @@ export async function getNightDetail(
   );
   if (!night && !stored) return null;
 
-  const [settings, historyMap] = await Promise.all([
-    getInstanceSettings([instance.id]),
+  const [tests, historyMap] = await Promise.all([
+    getTestInstanceIds(),
     getHistoryFor([parsed], parsed.nightDate),
   ]);
-  const setting = settings.get(instance.id);
   const history = historyMap.get(historyId(parsed.instanceId, parsed.tenantSlug)) ?? [];
 
   const live = closedInStore ? null : night;
@@ -432,8 +432,8 @@ export async function getNightDetail(
     tenantName,
     tenantUrl: night?.tenantUrl ?? null,
     instanceName: instance.name,
-    colorHex: setting?.colorHex ?? "",
-    isTest: setting?.isTest ?? false,
+    colorHex: instanceColor(instance.hue),
+    isTest: tests.has(instance.id),
     dateLabel: formatLongDay(nightDateToDate(parsed.nightDate)),
     timeLabel: night?.timeLabel ?? null,
     locationName: night?.locationName ?? null,

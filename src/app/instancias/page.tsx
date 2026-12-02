@@ -6,7 +6,7 @@ import ProjectsList from "@/components/project/ProjectsList";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { auth } from "@/server/auth";
 import {
-  getInstanceSettings,
+  getTestInstanceIds,
   isGuardiaDbConfigured,
 } from "@/server/services/guardia/instance-settings";
 import { trpc } from "@/server/trpc/server";
@@ -18,13 +18,9 @@ export default async function InstancesPage() {
   }
 
   const { projects } = await trpc.vercel.getProjects();
-  const settings = await getInstanceSettings(
-    [...projects]
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map((project) => project.id),
-  ).catch((error) => {
-    console.error("[instancias] Unable to read the settings", { error });
-    return new Map();
+  const tests = await getTestInstanceIds().catch((error: unknown) => {
+    console.error("[instancias] Unable to read the test instances", { error });
+    return new Set<string>();
   });
 
   return (
@@ -43,7 +39,7 @@ export default async function InstancesPage() {
       </Card>
       <ProjectsList
         projects={projects}
-        settings={Object.fromEntries(settings)}
+        testIds={[...tests]}
         settingsEnabled={isGuardiaDbConfigured()}
       />
     </main>

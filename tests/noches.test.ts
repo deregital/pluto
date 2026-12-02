@@ -10,7 +10,8 @@ import { describe, it } from "node:test";
 
 import { getCalendarRange } from "@/lib/calendar-ranges";
 import { evaluateNight, type RuleNight } from "@/lib/guardia-rules";
-import { assignColors } from "@/lib/instance-colors";
+import { instanceColor, NEUTRAL_COLOR } from "@/lib/instance-colors";
+import { hslToHex } from "@/lib/utils";
 import {
   bestWindow,
   buildNightRecord,
@@ -389,26 +390,16 @@ describe("las reglas de la guardia", () => {
   });
 });
 
-describe("colores de las instancias", () => {
-  it("cada una nueva recibe el color que menos se usa y las demás no cambian", () => {
-    const colors = assignColors(
-      ["a", "b", "c", "d"],
-      new Map([
-        ["a", "orange"],
-        ["b", null],
-        ["c", "no-existe"],
-      ]),
-    );
-    assert.equal(colors.get("a"), "orange");
-    assert.equal(colors.get("b"), "blue");
-    assert.equal(colors.get("c"), "aqua");
-    assert.equal(colors.get("d"), "yellow");
+describe("el color de cada instancia", () => {
+  it("es su hue, como el borde de su tarjeta", () => {
+    assert.equal(instanceColor(210), hslToHex(210, 100, 60));
+    assert.equal(instanceColor("210"), hslToHex(210, 100, 60));
   });
 
-  it("con más instancias que colores, repite empezando por el primero", () => {
-    const ids = Array.from({ length: 9 }, (_, index) => `i${index}`);
-    const colors = assignColors(ids, new Map());
-    assert.equal(colors.get("i8"), "blue");
+  it("sin hue queda en gris", () => {
+    assert.equal(instanceColor(null), NEUTRAL_COLOR);
+    assert.equal(instanceColor(""), NEUTRAL_COLOR);
+    assert.equal(instanceColor("abc"), NEUTRAL_COLOR);
   });
 });
 

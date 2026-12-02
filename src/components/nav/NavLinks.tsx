@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import LinkPending from "@/components/LinkPending";
 import { SECTIONS } from "@/components/nav/sections";
 import { cn } from "@/lib/utils";
 
@@ -25,7 +26,9 @@ export default function NavLinks() {
               active && "bg-secondary text-foreground",
             )}
           >
-            <Icon className="size-4 shrink-0" aria-hidden />
+            <LinkPending>
+              <Icon className="size-4 shrink-0" aria-hidden />
+            </LinkPending>
             <span className="sr-only md:not-sr-only">{label}</span>
           </Link>
         );
