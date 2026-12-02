@@ -4,6 +4,10 @@ import { isCronAuthorized } from "@/server/security/cron";
 import { syncAgenda } from "@/server/services/guardia/agenda-sync";
 import { syncHistory } from "@/server/services/guardia/history";
 
+// Si aparece una instalación nueva, la lectura de su historial corre después
+// de responder y necesita tiempo.
+export const maxDuration = 300;
+
 /**
  * Vuelta de la agenda. La llama el schedule `guardia-agenda` (vercel.json)
  * con `Authorization: Bearer CRON_SECRET`; nadie más puede. Si aparece una

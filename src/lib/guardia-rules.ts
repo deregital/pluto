@@ -55,6 +55,10 @@ const percent = (part: number, total: number) =>
 
 /** Minutos sin ingresos para decir que se frenó la puerta. */
 export const STOPPED_DOOR_MINUTES = 12;
+/** Cuánto antes del corte habitual un corte ya cuenta como el final. */
+const NATURAL_END_MARGIN_MINUTES = 30;
+/** Sin historial, la puerta frenada sólo salta con al menos esta parte afuera. */
+const NO_HISTORY_PENDING_SHARE = 0.4;
 /** Avisar cuánto antes de la hora de inicio. */
 export const OPENS_SOON_MINUTES = 90;
 
@@ -106,11 +110,22 @@ function stoppedDoor(night: RuleNight, record: NightRecord, now: Date) {
 
   const projection = night.projection;
   if (projection) {
-    // Ya entró lo que suele entrar, o ya es la hora en que suele cortar.
+    // Ya entró lo que suele entrar.
     if (entered >= projection.expected.low) return null;
-    if (projection.lastEntries && now >= projection.lastEntries.from) {
+    // Cortó a la hora en que suelen cortar las otras noches (o poco antes):
+    // es el final de la noche, no la puerta trabada.
+    if (
+      projection.usualLastEntryFrom &&
+      lastEntry.getTime() >=
+        projection.usualLastEntryFrom.getTime() -
+          NATURAL_END_MARGIN_MINUTES * MINUTE
+    ) {
       return null;
     }
+  } else if (pending / valid < NO_HISTORY_PENDING_SHARE) {
+    // Sin noches para comparar no se sabe a qué hora suele cortar: el final
+    // normal deja un 20-30 % afuera, así que sólo avisa si falta mucho más.
+    return null;
   }
 
   return { lastEntry };

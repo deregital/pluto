@@ -21,8 +21,12 @@ import {
 } from "@/lib/time";
 import { getDb } from "@/server/db";
 import { agendaEvents, instances, tenants } from "@/server/db/schema";
-import { readAgenda } from "@/server/services/guardia/agenda-sync";
-import { type FeedItem, getFeed, recordFindings } from "@/server/services/guardia/alerts";
+import {
+  AGENDA_HOURS_AHEAD,
+  AGENDA_HOURS_BACK,
+  readAgenda,
+} from "@/server/services/guardia/agenda-sync";
+import { type FeedItem, getFeed } from "@/server/services/guardia/alerts";
 import { getInstanceSettings } from "@/server/services/guardia/instance-settings";
 import {
   fetchMetricsFor,
@@ -34,14 +38,12 @@ import {
   historyId,
   nightHref,
   parseNightKey,
-  saveNights,
   type StoredNight,
 } from "@/server/services/guardia/nights-store";
 import {
   analyzeNight,
   buildNights,
   entryBars,
-  findingsForNight,
   type NightRow,
   type NightState,
   type TonightEvent,
@@ -107,6 +109,8 @@ export type NightDetail = {
   startsInLabel: string | null;
   /** Los números vienen guardados: la instalación no respondió ahora. */
   fromStore: boolean;
+  /** Si la página se actualiza sola: sólo cerca de la noche y hasta que cierra. */
+  autoRefresh: boolean;
   warning: string | null;
   record: NightRecord | null;
   highlights: HighlightsView | null;
@@ -126,6 +130,41 @@ function argentinaDayRange(nightDate: string) {
   // La noche va de las 6 de la mañana de su día a las 6 del siguiente.
   const from = new Date(`${nightDate}T06:00:00-03:00`);
   return { from, to: new Date(from.getTime() + 24 * 3_600_000 - 1) };
+}
+
+/**
+ * Si la agenda de Pluto ya trae esa noche al día: la vuelta de la agenda mira
+ * de AGENDA_HOURS_BACK horas atrás a AGENDA_HOURS_AHEAD adelante.
+ */
+export function isAgendaFresh(range: { from: Date; to: Date }, now: Date) {
+  return (
+    range.to.getTime() >= now.getTime() - AGENDA_HOURS_BACK * 3_600_000 &&
+    range.from.getTime() <= now.getTime() + AGENDA_HOURS_AHEAD * 3_600_000
+  );
+}
+
+/** Cuánto antes de empezar la página de una noche empieza a actualizarse sola. */
+const REFRESH_BEFORE_START_HOURS = 3;
+
+/**
+ * La página se actualiza sola mientras la noche está por empezar, en curso o
+ * recién terminada sin cerrar. Una noche de la semana que viene o una vieja no
+ * le pregunta nada a nadie cada 30 segundos.
+ */
+export function shouldAutoRefresh(
+  state: NightState,
+  closed: boolean,
+  startsAt: Date,
+  now: Date,
+) {
+  if (closed) return false;
+  if (state === "upcoming") {
+    return (
+      startsAt.getTime() - now.getTime() <=
+      REFRESH_BEFORE_START_HOURS * 3_600_000
+    );
+  }
+  return true;
 }
 
 function historyRow(
@@ -222,41 +261,16 @@ export async function getNightDetail(
   ]);
   if (!instance) return null;
 
-  // La agenda de ese día, en vivo; si la instalación no responde, la guardada.
   const range = argentinaDayRange(parsed.nightDate);
-  let warning: string | null = null;
-  let rows: Omit<NightRow, "metrics">[] = [];
-  try {
-    const { agenda } = await readAgenda(
-      { id: instance.id, name: instance.name, candidates: [] },
-      instance.baseUrl,
-      range,
-    );
-    const tenant = agenda.tenants.find(
-      (item) => (item.slug ?? null) === parsed.tenantSlug,
-    );
-    rows = (tenant?.events ?? [])
-      .map((event) => ({
-        event: {
-          eventId: event.id,
-          slug: event.slug,
-          name: event.name,
-          startsAt: new Date(event.startingDate),
-          endsAt: new Date(event.endingDate),
-          locationName: event.locationName,
-          goneAt: null,
-        },
-        tenant: {
-          slug: tenant!.slug,
-          name: tenant!.name,
-          url: tenant!.url,
-        },
-        instance: { id: instance.id, name: instance.name },
-      }))
-      .filter((row) => nightDateKey(row.event.startsAt) === parsed.nightDate);
-  } catch {
-    warning = "La instalación no respondió: se muestra lo último guardado.";
-    const saved = await db
+  // Una noche cerrada sale entera de lo guardado: no se le pregunta nada a la
+  // instalación ni se recalcula con la agenda de hoy.
+  const closedInStore = Boolean(stored?.closedAt);
+
+  // Los eventos de esa noche que la agenda de Pluto ya tiene (la vuelta de la
+  // agenda los trae cada 5 minutos alrededor de hoy, y el historial los de
+  // las noches anteriores).
+  const saved = (
+    await db
       .select({ event: agendaEvents, tenant: tenants })
       .from(agendaEvents)
       .innerJoin(tenants, eq(tenants.id, agendaEvents.tenantId))
@@ -266,25 +280,64 @@ export async function getNightDetail(
           gte(agendaEvents.startsAt, range.from),
           lt(agendaEvents.startsAt, range.to),
         ),
+      )
+  )
+    .filter((row) => (row.tenant.slug ?? null) === parsed.tenantSlug)
+    .map((row) => ({
+      event: row.event,
+      tenant: row.tenant,
+      instance: { id: instance.id, name: instance.name },
+    }));
+
+  let warning: string | null = null;
+  let rows: Omit<NightRow, "metrics">[] = saved;
+  if (!closedInStore && !(saved.length > 0 && isAgendaFresh(range, now))) {
+    // Una noche que la agenda de Pluto no sigue (más adelante que mañana, o
+    // vieja y sin cerrar): se lee la agenda de ese día, una vez.
+    try {
+      const { agenda } = await readAgenda(
+        { id: instance.id, name: instance.name, candidates: [] },
+        instance.baseUrl,
+        range,
       );
-    rows = saved
-      .filter((row) => (row.tenant.slug ?? null) === parsed.tenantSlug)
-      .map((row) => ({
-        event: row.event,
-        tenant: row.tenant,
-        instance: { id: instance.id, name: instance.name },
-      }));
+      const tenant = agenda.tenants.find(
+        (item) => (item.slug ?? null) === parsed.tenantSlug,
+      );
+      rows = (tenant?.events ?? [])
+        .map((event) => ({
+          event: {
+            eventId: event.id,
+            slug: event.slug,
+            name: event.name,
+            startsAt: new Date(event.startingDate),
+            endsAt: new Date(event.endingDate),
+            locationName: event.locationName,
+            goneAt: null,
+          },
+          tenant: {
+            slug: tenant!.slug,
+            name: tenant!.name,
+            url: tenant!.url,
+          },
+          instance: { id: instance.id, name: instance.name },
+        }))
+        .filter((row) => nightDateKey(row.event.startsAt) === parsed.nightDate);
+    } catch {
+      warning = "La instalación no respondió: se muestra lo último guardado.";
+    }
   }
 
   const metrics =
-    rows.length > 0 && !warning
+    !closedInStore && rows.length > 0 && !warning
       ? await fetchMetricsFor(
-          rows.map((row) => ({
-            instanceId: instance.id,
-            baseUrl: instance.baseUrl,
-            tenantSlug: row.tenant.slug,
-            eventId: row.event.eventId,
-          })),
+          rows
+            .filter((row) => row.event.goneAt === null)
+            .map((row) => ({
+              instanceId: instance.id,
+              baseUrl: instance.baseUrl,
+              tenantSlug: row.tenant.slug,
+              eventId: row.event.eventId,
+            })),
         )
       : new Map();
 
@@ -307,41 +360,18 @@ export async function getNightDetail(
   const setting = settings.get(instance.id);
   const history = historyMap.get(historyId(parsed.instanceId, parsed.tenantSlug)) ?? [];
 
-  const fromStore = !night?.record && Boolean(stored);
-  const record = night?.record ?? stored?.record ?? null;
+  const live = closedInStore ? null : night;
+  const fromStore = !live?.record && Boolean(stored);
+  const record = live?.record ?? stored?.record ?? null;
   const startsAt = night ? new Date(night.startsAt) : stored!.startsAt;
   const endsAt = night ? new Date(night.endsAt) : stored!.endsAt;
 
-  const analysis = night
-    ? analyzeNight(night, history, now)
+  // La página sólo muestra: guardar la noche y evaluar los avisos lo hace la
+  // vuelta de control, que ve las noches del tablero.
+  const analysis = live
+    ? analyzeNight(live, history, now)
     : { closed: true, projection: null, typicalOpenDelayMinutes: null };
-  const state: NightState = night?.state ?? "ended";
-
-  if (night?.record) {
-    try {
-      await saveNights(
-        [
-          {
-            key,
-            instanceId: instance.id,
-            tenantSlug: parsed.tenantSlug,
-            tenantName: night.tenantName,
-            nightDate: parsed.nightDate,
-            startsAt,
-            endsAt,
-            eventCount: night.eventCount,
-            record: night.record,
-            closed: analysis.closed,
-          },
-        ],
-        now,
-      );
-      const { findings, evaluated } = findingsForNight(night, analysis, now);
-      await recordFindings(findings, evaluated, now);
-    } catch (error) {
-      console.error("[guardia/night] Unable to save the night", { error });
-    }
-  }
+  const state: NightState = live?.state ?? "ended";
 
   const minutesOpen = record
     ? (() => {
@@ -409,7 +439,8 @@ export async function getNightDetail(
     locationName: night?.locationName ?? null,
     state,
     closed: analysis.closed,
-    startsInLabel: night?.startsInLabel ?? null,
+    startsInLabel: live?.startsInLabel ?? null,
+    autoRefresh: shouldAutoRefresh(state, analysis.closed, startsAt, now),
     fromStore,
     warning,
     record,
@@ -417,15 +448,15 @@ export async function getNightDetail(
     projection: analysis.projection
       ? describeProjection(analysis.projection)
       : null,
-    last10Minutes: night?.metrics?.last10Minutes ?? 0,
-    previous10Minutes: night?.metrics?.previous10Minutes ?? 0,
+    last10Minutes: live?.metrics?.last10Minutes ?? 0,
+    previous10Minutes: live?.metrics?.previous10Minutes ?? 0,
     curve:
       record && record.entriesPerMinute.length > 0
         ? curveBuckets(record, startsAt, endsAt, now)
         : null,
     pace,
-    events: night?.events ?? [],
-    emptyEvents: night?.emptyEvents ?? 0,
+    events: live?.events ?? [],
+    emptyEvents: live?.emptyEvents ?? 0,
     eventCount: night?.eventCount ?? stored?.eventCount ?? 0,
     history: [
       ...(currentRow ? [currentRow] : []),

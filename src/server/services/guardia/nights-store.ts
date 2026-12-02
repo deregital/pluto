@@ -74,7 +74,15 @@ export async function saveNights(list: NightToSave[], now: Date) {
         startsAt: sql`excluded.starts_at`,
         endsAt: sql`excluded.ends_at`,
         eventCount: sql`excluded.event_count`,
-        record: sql`excluded.record`,
+        // Una noche cerrada no se pisa con una lectura a la que le faltan más
+        // eventos (una instalación que no respondió del todo).
+        record: sql`case
+          when ${nights.closedAt} is not null
+            and coalesce((excluded.record->>'missingEvents')::int, 0)
+              > coalesce((${nights.record}->>'missingEvents')::int, 0)
+          then ${nights.record}
+          else excluded.record
+        end`,
         closedAt: sql`coalesce(${nights.closedAt}, excluded.closed_at)`,
         updatedAt: sql`excluded.updated_at`,
       },

@@ -84,10 +84,10 @@ export default function NightView({ night }: { night: NightDetail }) {
   const finished = night.closed || night.state === "ended";
 
   useEffect(() => {
-    if (night.closed) return;
+    if (!night.autoRefresh) return;
     const id = setInterval(() => router.refresh(), REFRESH_MS);
     return () => clearInterval(id);
-  }, [night.closed, router]);
+  }, [night.autoRefresh, router]);
 
   const record = night.record;
   const tickets = record?.tickets;

@@ -304,6 +304,13 @@ export type NightProjection = {
   halfInside: { from: Date; to: Date } | null;
   /** Cuándo serían los últimos ingresos, según las otras noches. */
   lastEntries: { from: Date; to: Date } | null;
+  /**
+   * La hora del corte más temprano de las otras noches, contada desde que
+   * abrió la puerta hoy. A diferencia de `lastEntries`, se mantiene aunque ya
+   * haya pasado: la regla de la puerta la usa para no confundir el final con
+   * un corte.
+   */
+  usualLastEntryFrom: Date | null;
 };
 
 /**
@@ -405,6 +412,10 @@ export function projectNight(
     pace,
     halfInside: range(halfAfter),
     lastEntries: range(lastAfter),
+    usualLastEntryFrom:
+      openedAt && lastAfter.length > 0
+        ? new Date(openedAt.getTime() + Math.min(...lastAfter) * MINUTE)
+        : null,
   };
 }
 

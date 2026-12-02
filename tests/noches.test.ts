@@ -202,6 +202,17 @@ describe("projectNight", () => {
     assert.ok(projection.lastEntries && projection.lastEntries.from > now);
   });
 
+  it("la hora habitual del corte queda aunque ya haya pasado", () => {
+    const start = day(10);
+    const now = new Date(start.getTime() + 6 * 60 * MINUTE);
+    const today = typicalNight(start, 1.6);
+    const projection = projectNight(record(1000, today), history, now);
+    assert.ok(projection);
+    assert.equal(projection.lastEntries, null, "ya pasó: no se muestra");
+    assert.ok(projection.usualLastEntryFrom);
+    assert.ok(projection.usualLastEntryFrom < now);
+  });
+
   it("al principio de la noche dice cuándo estaría adentro la mitad del público", () => {
     const start = day(10);
     const now = new Date(start.getTime() + 20 * MINUTE);
@@ -278,9 +289,55 @@ describe("las reglas de la guardia", () => {
         pace: null,
         halfInside: null,
         lastEntries: null,
+        usualLastEntryFrom: null,
       },
     });
     assert.ok(!rules(night, now).includes("puerta-quieta"));
+  });
+
+  it("sin noches anteriores, no avisa cuando la puerta cierra con un cuarto afuera", () => {
+    // 750 de 1.000 a ritmo parejo y después nada: el final normal de la noche.
+    const points = curve(start, Array(30).fill(25));
+    const now = new Date(start.getTime() + 60 * MINUTE);
+    const night = base({ record: record(1000, points) });
+    assert.ok(!rules(night, now).includes("puerta-quieta"));
+  });
+
+  it("con noches anteriores, no avisa si cortó a la hora en que suelen cortar", () => {
+    // Las otras noches llegaron al 85 %; hoy cortó en 75 %, a la hora de siempre.
+    const points = curve(start, Array(30).fill(25));
+    const lastEntry = new Date(points.at(-1)!.minute);
+    const projection = (usualLastEntryFrom: Date): RuleNight["projection"] => ({
+      basis: 6,
+      attendance: { low: 0.8, mid: 0.85, high: 0.9 },
+      expected: { low: 800, mid: 850, high: 900 },
+      pace: null,
+      halfInside: null,
+      lastEntries: null,
+      usualLastEntryFrom,
+    });
+    for (const minutesLater of [15, 60, 180]) {
+      const now = new Date(lastEntry.getTime() + minutesLater * MINUTE);
+      const atUsualTime = base({
+        record: record(1000, points),
+        projection: projection(new Date(lastEntry.getTime() + 10 * MINUTE)),
+      });
+      assert.ok(
+        !rules(atUsualTime, now).includes("puerta-quieta"),
+        `${minutesLater} minutos después del corte`,
+      );
+    }
+
+    // El mismo corte dos horas antes de la hora habitual sí es un corte.
+    const early = base({
+      record: record(1000, points),
+      projection: projection(new Date(lastEntry.getTime() + 120 * MINUTE)),
+    });
+    assert.ok(
+      rules(early, new Date(lastEntry.getTime() + 15 * MINUTE)).includes(
+        "puerta-quieta",
+      ),
+    );
   });
 
   it("avisa que no entró nadie una hora después de empezar", () => {

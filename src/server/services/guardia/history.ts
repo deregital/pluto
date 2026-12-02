@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
 
 import { buildNightRecord } from "@/lib/night-record";
 import { nightEnd } from "@/lib/nights";
@@ -40,6 +40,21 @@ export type HistorySyncSummary = {
   nightsSaved: number;
 };
 
+/**
+ * Lo que lee el historial: los últimos HISTORY_DAYS días hasta las 6 de la
+ * mañana de hoy, cuando empieza la noche de hoy. Así entran enteras las noches
+ * anteriores, también los eventos que empezaron después de medianoche.
+ */
+export function historyRange(now: Date) {
+  return {
+    from: new Date(now.getTime() - HISTORY_DAYS * 24 * 3_600_000),
+    to: new Date(`${nightDateKey(now)}T06:00:00-03:00`),
+  };
+}
+
+/** Si la lectura de una instalación nueva falla, no se reintenta antes de esto. */
+const RETRY_MISSING_AFTER_MINUTES = 60;
+
 export async function syncHistory(
   now = new Date(),
   options: { onlyMissing?: boolean; force?: boolean } = {},
@@ -63,15 +78,30 @@ export async function syncHistory(
     return { instancesOk: 0, instancesFailed: 0, nightsSaved: 0 };
   }
 
+  // La agenda la pide cada 5 minutos para las instalaciones sin historial: si
+  // la última vuelta falló, que no se repita la lectura entera cada vez.
+  if (options.onlyMissing && !options.force) {
+    const [lastRun] = await db
+      .select({ startedAt: syncRuns.startedAt })
+      .from(syncRuns)
+      .where(eq(syncRuns.kind, "history"))
+      .orderBy(desc(syncRuns.startedAt))
+      .limit(1);
+    if (
+      lastRun &&
+      now.getTime() - lastRun.startedAt.getTime() <
+        RETRY_MISSING_AFTER_MINUTES * 60_000
+    ) {
+      return { instancesOk: 0, instancesFailed: 0, nightsSaved: 0 };
+    }
+  }
+
   const [run] = await db
     .insert(syncRuns)
     .values({ kind: "history", startedAt: now })
     .returning({ id: syncRuns.id });
 
-  const range = {
-    from: new Date(now.getTime() - HISTORY_DAYS * 24 * 3_600_000),
-    to: new Date(now.getTime() - 12 * 3_600_000),
-  };
+  const range = historyRange(now);
   const refreshSince = isoDate(
     new Date(now.getTime() - REFRESH_RECENT_DAYS * 24 * 3_600_000),
   );

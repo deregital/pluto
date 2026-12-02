@@ -16,7 +16,7 @@ import {
   type NightRecord,
   projectNight,
 } from "@/lib/night-record";
-import { hasSuspiciousEnd, nightEnd } from "@/lib/nights";
+import { hasSuspiciousEnd, MAX_NIGHT_HOURS, nightEnd } from "@/lib/nights";
 import {
   formatAgo,
   formatClock,
@@ -349,6 +349,56 @@ export function groupIntoNights<
   return groups;
 }
 
+/** El fin de una noche: el del evento que termina último, con el fin acotado. */
+function groupEnd(group: { event: { startsAt: Date; endsAt: Date } }[]) {
+  return Math.max(
+    ...group.map((row) =>
+      nightEnd(row.event.startsAt, row.event.endsAt).getTime(),
+    ),
+  );
+}
+
+/**
+ * Las filas de las noches que entran en el tablero: las que empiezan en las
+ * próximas HOURS_AHEAD horas o terminaron hace menos de HOURS_AFTER_END. Se
+ * decide por noche y no por evento: un evento que terminó temprano sigue
+ * sumando mientras su noche siga en pie, así la noche guardada queda entera.
+ */
+export function rowsOfBoardNights<
+  Row extends {
+    event: { startsAt: Date; endsAt: Date };
+    tenant: { slug: string | null };
+    instance: { id: string };
+  },
+>(rows: Row[], now: Date) {
+  const shownSince = now.getTime() - HOURS_AFTER_END * 3_600_000;
+  const shownUntil = now.getTime() + HOURS_AHEAD * 3_600_000;
+  return [...groupIntoNights(rows).values()]
+    .filter(
+      (group) =>
+        Math.min(...group.map((row) => row.event.startsAt.getTime())) <=
+          shownUntil && groupEnd(group) >= shownSince,
+    )
+    .flat();
+}
+
+/**
+ * Lo que hay que pedirle a la base para armar el tablero: los eventos que
+ * pueden ser de una noche del tablero. Se filtra por el comienzo (el fin
+ * cargado puede estar mal) y con margen, porque una noche dura hasta
+ * MAX_NIGHT_HOURS y sus eventos pueden empezar a cualquier hora de su día.
+ */
+export function boardQueryRange(now: Date) {
+  return {
+    startsFrom: new Date(
+      now.getTime() - (2 * MAX_NIGHT_HOURS + HOURS_AFTER_END) * 3_600_000,
+    ),
+    startsTo: new Date(
+      now.getTime() + (HOURS_AHEAD + MAX_NIGHT_HOURS) * 3_600_000,
+    ),
+  };
+}
+
 /**
  * Agrupa los eventos en noches (productora + fecha de la noche) y suma sus
  * métricas. Una noche de Egresas son varias escuelas; la guardia la ve entera.
@@ -358,35 +408,27 @@ export function buildNights(
   now: Date,
   options: { keepEnded?: boolean } = {},
 ): TonightNight[] {
-  const shownSince = now.getTime() - HOURS_AFTER_END * 3_600_000;
-  // Con el fin acotado: una noche que "termina en enero" no sigue apareciendo.
-  const visible = options.keepEnded
-    ? rows
-    : rows.filter(
-        (row) =>
-          nightEnd(row.event.startsAt, row.event.endsAt).getTime() >=
-          shownSince,
-      );
+  // Por noche y con el fin acotado: una noche que "termina en enero" no sigue
+  // apareciendo, y un evento que terminó antes no se cae de su noche.
+  const visible = options.keepEnded ? rows : rowsOfBoardNights(rows, now);
 
   const nights = [...groupIntoNights(visible).entries()].map(
     ([key, group]) => {
       const startsAt = new Date(
         Math.min(...group.map((row) => row.event.startsAt.getTime())),
       );
-      const endsAt = new Date(
-        Math.max(
-          ...group.map((row) =>
-            nightEnd(row.event.startsAt, row.event.endsAt).getTime(),
-          ),
-        ),
-      );
+      const endsAt = new Date(groupEnd(group));
       const state = nightState(startsAt, endsAt, now);
       const locations = new Set(group.map((row) => row.event.locationName));
 
       const labels = shortEventNames(group.map((row) => row.event.name));
       const events: TonightEvent[] = group.map(
         ({ event, tenant, metrics }, index) => {
-          const ok = metrics && typeof metrics !== "string" ? metrics : null;
+          // Un evento que salió de la agenda (borrado o mudado a otra fecha)
+          // ya no suma en esta noche: se avisa aparte.
+          const gone = event.goneAt !== null;
+          const ok =
+            !gone && metrics && typeof metrics !== "string" ? metrics : null;
           return {
             key: `${key}|${event.eventId}`,
             name: event.name,
@@ -398,12 +440,13 @@ export function buildNights(
               ok && ok.tickets.valid > 0
                 ? Math.round((ok.tickets.entered / ok.tickets.valid) * 100)
                 : null,
-            error: ok
-              ? null
-              : typeof metrics === "string"
-                ? metrics
-                : "Sin métricas.",
-            gone: event.goneAt !== null,
+            error:
+              ok || gone
+                ? null
+                : typeof metrics === "string"
+                  ? metrics
+                  : "Sin métricas.",
+            gone,
             endWarning: hasSuspiciousEnd(event.startsAt, event.endsAt)
               ? `Termina el ${formatDay(event.endsAt)}: revisá la fecha de fin.`
               : null,
@@ -417,13 +460,16 @@ export function buildNights(
         )
         .sort((a, b) => (b.valid ?? -1) - (a.valid ?? -1));
 
-      const record = group.some(
-        (row) => row.metrics && typeof row.metrics !== "string",
+      const counted = group
+        .map((row, index) => ({ row, label: labels[index] }))
+        .filter(({ row }) => row.event.goneAt === null);
+      const record = counted.some(
+        ({ row }) => row.metrics && typeof row.metrics !== "string",
       )
         ? buildNightRecord(
-            group.map((row, index) => ({
+            counted.map(({ row, label }) => ({
               eventId: row.event.eventId,
-              name: labels[index],
+              name: label,
               metrics:
                 row.metrics && typeof row.metrics !== "string"
                   ? row.metrics
@@ -547,17 +593,19 @@ export async function getTonightBoard(
 ): Promise<TonightBoard> {
   const showTests = options.showTests ?? false;
   const db = getDb();
-  const from = new Date(now.getTime() - HOURS_AFTER_END * 3_600_000);
-  const to = new Date(now.getTime() + HOURS_AHEAD * 3_600_000);
+  const { startsFrom, startsTo } = boardQueryRange(now);
 
-  const [rows, [lastRun], instanceRows] = await Promise.all([
+  const [candidates, [lastRun], instanceRows] = await Promise.all([
     db
       .select({ event: agendaEvents, tenant: tenants, instance: instances })
       .from(agendaEvents)
       .innerJoin(tenants, eq(tenants.id, agendaEvents.tenantId))
       .innerJoin(instances, eq(instances.id, tenants.instanceId))
       .where(
-        and(lte(agendaEvents.startsAt, to), gte(agendaEvents.endsAt, from)),
+        and(
+          gte(agendaEvents.startsAt, startsFrom),
+          lte(agendaEvents.startsAt, startsTo),
+        ),
       )
       .orderBy(asc(agendaEvents.startsAt), asc(agendaEvents.name)),
     db
@@ -574,13 +622,18 @@ export async function getTonightBoard(
       .orderBy(asc(instances.name)),
   ]);
 
+  // Sólo los eventos de las noches del tablero, y no los que salieron de la
+  // agenda: a las instalaciones no se les pregunta de más.
+  const rows = rowsOfBoardNights(candidates, now);
   const metricsByKey = await fetchMetricsFor(
-    rows.map((row) => ({
-      instanceId: row.instance.id,
-      baseUrl: row.instance.baseUrl,
-      tenantSlug: row.tenant.slug,
-      eventId: row.event.eventId,
-    })),
+    rows
+      .filter((row) => row.event.goneAt === null)
+      .map((row) => ({
+        instanceId: row.instance.id,
+        baseUrl: row.instance.baseUrl,
+        tenantSlug: row.tenant.slug,
+        eventId: row.event.eventId,
+      })),
   );
 
   const nights = buildNights(
