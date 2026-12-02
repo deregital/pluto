@@ -1,30 +1,33 @@
-import { timingSafeEqual } from "crypto";
+import { after, NextResponse } from "next/server";
 
-import { NextResponse } from "next/server";
-
+import { isCronAuthorized } from "@/server/security/cron";
 import { syncAgenda } from "@/server/services/guardia/agenda-sync";
+import { syncHistory } from "@/server/services/guardia/history";
 
-function isAuthorized(request: Request) {
-  const secret = process.env.CRON_SECRET?.trim();
-  if (!secret) return false;
-  const expected = Buffer.from(`Bearer ${secret}`);
-  const received = Buffer.from(request.headers.get("authorization") ?? "");
-  return (
-    expected.length === received.length && timingSafeEqual(expected, received)
-  );
-}
+// Si aparece una instalación nueva, la lectura de su historial corre después
+// de responder y necesita tiempo.
+export const maxDuration = 300;
 
 /**
  * Vuelta de la agenda. La llama el schedule `guardia-agenda` (vercel.json)
- * con `Authorization: Bearer CRON_SECRET`; nadie más puede.
+ * con `Authorization: Bearer CRON_SECRET`; nadie más puede. Si aparece una
+ * instalación nueva, después lee sus noches anteriores.
  */
 export async function GET(request: Request) {
-  if (!isAuthorized(request)) {
+  if (!isCronAuthorized(request)) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
 
   try {
-    return NextResponse.json(await syncAgenda());
+    const summary = await syncAgenda();
+    after(() =>
+      syncHistory(new Date(), { onlyMissing: true }).catch((error) =>
+        console.error("[guardia/agenda] History for new instances failed", {
+          error,
+        }),
+      ),
+    );
+    return NextResponse.json(summary);
   } catch (error) {
     console.error("[guardia/agenda] Sync failed", { error });
     return NextResponse.json({ error: "SYNC_FAILED" }, { status: 500 });

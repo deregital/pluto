@@ -8,6 +8,11 @@ let db: ReturnType<typeof createDb> | undefined;
 
 function createDb(connectionString: string) {
   const pool = new Pool({ connectionString, max: 5, idleTimeoutMillis: 5_000 });
+  // Si la base corta una conexión ociosa (Neon lo hace), no tiene que tirar
+  // abajo el proceso: el próximo pedido abre otra.
+  pool.on("error", (error) => {
+    console.error("[db] Idle connection error", { error: error.message });
+  });
   // En Vercel, cierra las conexiones ociosas antes de que la función se suspenda.
   attachDatabasePool(pool);
   return drizzle(pool, { schema });

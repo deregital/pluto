@@ -14,10 +14,17 @@ import {
 import { hasSuspiciousEnd, nightDayOf, nightEnd } from "@/lib/nights";
 import { rankCandidateDomains } from "@/server/services/guardia/instances";
 import type { NightMetrics } from "@/server/services/guardia/instance-api";
+import { historyRange } from "@/server/services/guardia/history";
 import {
+  isAgendaFresh,
+  shouldAutoRefresh,
+} from "@/server/services/guardia/night-detail";
+import {
+  boardQueryRange,
   buildNights,
   entryBars,
   formatAgo,
+  rowsOfBoardNights,
   shortEventNames,
 } from "@/server/services/guardia/tonight";
 
@@ -167,7 +174,7 @@ describe("buildNights", () => {
       startsAt: new Date(startsAt),
       endsAt: new Date(new Date(startsAt).getTime() + 6 * 3_600_000),
       locationName,
-      goneAt: null,
+      goneAt: null as Date | null,
     },
     tenant: {
       slug: tenant,
@@ -242,6 +249,104 @@ describe("buildNights", () => {
     );
     assert.equal(egresas.emptyEvents, 1);
     assert.equal(nights[0].locationName, null);
+  });
+
+  it("un evento que terminó antes sigue en su noche hasta que la noche termina", () => {
+    // De 22 a 2 y de 0 a 6 (hora de Argentina), la misma noche.
+    const early = row(
+      "x",
+      "temprano",
+      "2026-11-25T01:00:00Z",
+      metrics(200, 150, "2026-11-25T02:00:00.000Z"),
+    );
+    early.event.endsAt = new Date("2026-11-25T05:00:00Z");
+    const late = row(
+      "x",
+      "tarde",
+      "2026-11-25T03:00:00Z",
+      metrics(300, 200, "2026-11-25T04:00:00.000Z"),
+    );
+    late.event.endsAt = new Date("2026-11-25T09:00:00Z");
+
+    // 4:30 en Argentina: el primero terminó hace dos horas y media.
+    const at = new Date("2026-11-25T07:30:00Z");
+    const [night] = buildNights([early, late], at);
+    assert.equal(night.eventCount, 2);
+    assert.equal(night.metrics?.valid, 500);
+    assert.equal(night.record?.tickets.entered, 350);
+    assert.equal(rowsOfBoardNights([early, late], at).length, 2);
+
+    // Dos horas después del fin de la noche ya no está.
+    assert.deepEqual(
+      buildNights([early, late], new Date("2026-11-25T11:01:00Z")),
+      [],
+    );
+  });
+
+  it("un evento que salió de la agenda no suma en la noche ni cuenta como falla", () => {
+    const kept = row(
+      "x",
+      "queda",
+      "2026-11-25T02:00:00Z",
+      metrics(400, 100, "2026-11-25T03:00:00.000Z"),
+    );
+    const moved = row(
+      "x",
+      "mudado",
+      "2026-11-25T02:00:00Z",
+      metrics(300, 0, "2026-11-25T03:00:00.000Z"),
+    );
+    moved.event.goneAt = new Date("2026-11-25T03:30:00Z");
+    const [night] = buildNights([kept, moved], now);
+    assert.equal(night.metrics?.valid, 400);
+    assert.equal(night.failedEvents, 0);
+    assert.deepEqual(night.goneEvents, ["Evento mudado"]);
+  });
+
+  it("le pide a la base los eventos de noches que empezaron hasta dos días antes", () => {
+    const { startsFrom, startsTo } = boardQueryRange(now);
+    assert.equal(now.getTime() - startsFrom.getTime(), 50 * 3_600_000);
+    assert.equal(startsTo.getTime() - now.getTime(), 42 * 3_600_000);
+  });
+});
+
+describe("historial y página de la noche", () => {
+  it("el historial lee hasta las 6 de hoy, con los eventos de después de medianoche", () => {
+    // 12:17 en Argentina, la hora del schedule diario.
+    const now = new Date("2026-12-05T15:17:00.000Z");
+    const range = historyRange(now);
+    assert.equal(range.to.toISOString(), "2026-12-05T09:00:00.000Z");
+    const afterMidnight = new Date("2026-12-05T04:00:00.000Z"); // 1:00 en Argentina
+    assert.ok(afterMidnight < range.to);
+    assert.ok(range.to.getTime() - range.from.getTime() < 93 * 86_400_000);
+  });
+
+  it("la página de una noche se actualiza sola sólo cerca de la noche", () => {
+    const now = new Date("2026-12-05T20:00:00.000Z");
+    const inHours = (hours: number) =>
+      new Date(now.getTime() + hours * 3_600_000);
+    assert.equal(shouldAutoRefresh("upcoming", false, inHours(2), now), true);
+    assert.equal(
+      shouldAutoRefresh("upcoming", false, inHours(24 * 7), now),
+      false,
+    );
+    assert.equal(shouldAutoRefresh("live", false, inHours(-2), now), true);
+    assert.equal(shouldAutoRefresh("ended", false, inHours(-8), now), true);
+    assert.equal(shouldAutoRefresh("ended", true, inHours(-8), now), false);
+  });
+
+  it("usa la agenda guardada para las noches que sigue la vuelta de la agenda", () => {
+    const now = new Date("2026-12-05T20:00:00.000Z");
+    const day = (date: string) => ({
+      from: new Date(`${date}T06:00:00-03:00`),
+      to: new Date(
+        new Date(`${date}T06:00:00-03:00`).getTime() + 86_400_000 - 1,
+      ),
+    });
+    assert.equal(isAgendaFresh(day("2026-12-05"), now), true);
+    assert.equal(isAgendaFresh(day("2026-12-06"), now), true);
+    assert.equal(isAgendaFresh(day("2026-12-12"), now), false);
+    assert.equal(isAgendaFresh(day("2026-11-20"), now), false);
   });
 });
 

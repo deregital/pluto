@@ -19,11 +19,27 @@ redeploys.
   workflows, and ship the first deployment.
 - ✏️ **Instance management** — update environment variables and redeploy.
 - 🖼️ **Favicon management** — upload/replace per-instance favicons stored in S3.
-- 🗓️ **Calendar dashboard** — operational view of the managed instances.
-- 🌙 **Noches de hoy** (`/tonight`) — live board of every night across all
-  instances and tenants. A schedule reads each instance's agenda every 5
-  minutes into Pluto's own database; the board asks each instance for its
-  night metrics (totals only, no personal data) on every refresh.
+- 🧭 **Home menu** (`/`) — after signing in, a menu with every section
+  (Guardia virtual, Calendario, Instancias) and what is happening in each. The
+  top bar keeps the same sections and the Pluto logo goes back home. New
+  sections are added in `src/components/nav/sections.ts`.
+- 🏷️ **Per-instance settings** (`/instancias`) — a color for each instance
+  (the stripe that identifies it in the calendar and the guardia) and a "de
+  prueba" flag: test instances never count in totals and are hidden unless
+  "Ver pruebas" is on. Stored in Pluto's database; no redeploy needed.
+- 🗓️ **Calendario** (`/calendario`) — every night of every tenant of every
+  instance, by month or weekend, read live from each instance's agenda, with
+  tickets, attendance and money. One pill per tenant-night.
+- 🌙 **Guardia virtual** (`/guardia`) — live board of tonight's nights across
+  all instances and tenants: who is inside, the pace of the last 10 minutes,
+  a projection with a range against the tenant's previous nights, and the
+  alerts and notices of the night ("se frenó la puerta", missing metrics,
+  events edited or deployed with the door open, milestones, closing). Each
+  night has its own page (`/guardia/noche/…`) with the entry curve, the pace
+  compared with previous nights, attendance by event and ticket type, and the
+  closing summary. Schedules (see `vercel.json`): the agenda every 5 minutes,
+  a control round every 2 minutes (metrics, saved nights, rules) and the
+  history of previous nights once a day. Instances only return totals.
 - 🔁 **Credentials webhook** — an HMAC-signed `POST /api/credentials` endpoint to
   configure a project's Mercado Pago credentials by hostname and redeploy.
 
@@ -77,7 +93,7 @@ documents what each variable is for. At a glance:
 | `CREDENTIALS_SIGNING_SECRET` | HMAC secret for the `/api/credentials` webhook and the signed requests to the instances. |
 | `PLUTO_ALLOWED_EMAILS` | Who can sign in: emails or `@domains`, comma separated. Empty means nobody. |
 | `PLUTO_DATABASE_URL` | Pluto's own Postgres for the guardia (agenda and sync runs). |
-| `CRON_SECRET` | Secret Vercel sends to the `guardia-agenda` schedule. |
+| `CRON_SECRET` | Secret Vercel sends to the guardia schedules. |
 
 ## Available scripts
 
@@ -87,6 +103,7 @@ documents what each variable is for. At a glance:
 | `pnpm build` | Production build. |
 | `pnpm start` | Run the production build. |
 | `pnpm lint` | Run ESLint. |
+| `pnpm test` | Unit tests of the guardia (nights, projection, rules, colors). |
 | `pnpm db:generate` | Generate a migration from `src/server/db/schema.ts` into `./drizzle`. |
 | `pnpm db:migrate` | Apply the migrations to `PLUTO_DATABASE_URL`. |
 
@@ -116,8 +133,12 @@ hosting provider's environment settings before deploying.
 
 Before deploying a change to `src/server/db/schema.ts`, apply its migration with
 `pnpm db:migrate` (with `PLUTO_DATABASE_URL` pointing at the production
-database). The `guardia-agenda` schedule in [`vercel.json`](vercel.json) runs
-only in production.
+database). The schedules in [`vercel.json`](vercel.json) (`guardia-agenda`,
+`guardia-vuelta`, `guardia-historial`) run only in production.
+
+To try the guardia locally against fake instances, set
+`PLUTO_CALENDAR_INSTANCE_URLS` to their base URLs: Pluto then uses those
+instead of the Vercel projects.
 
 ## Security
 

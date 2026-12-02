@@ -18,6 +18,13 @@ const s3Hostname = getS3Hostname();
 const nextConfig: NextConfig = {
   serverExternalPackages: ["libsodium-wrappers", "libsodium"],
   reactCompiler: true,
+  // Las secciones se mudaron al menú de inicio; los links viejos siguen andando.
+  async redirects() {
+    return [
+      { source: "/tonight", destination: "/guardia", permanent: false },
+      { source: "/calendar", destination: "/calendario", permanent: false },
+    ];
+  },
   images: {
     remotePatterns: s3Hostname
       ? [
