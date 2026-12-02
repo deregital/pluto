@@ -21,7 +21,8 @@ import { nightHref } from "@/server/services/guardia/nights-store";
  * Guarda lo que encontraron las reglas. Un aviso nuevo se abre, uno que sigue
  * pasando se actualiza (el texto cambia: "hace 14 min…") y uno que se evaluó y
  * ya no pasa se cierra. Los hechos (`notice`) se guardan una sola vez. Lo
- * pueden llamar a la vez el schedule y el tablero: la base no deja duplicar.
+ * llaman la vuelta de control (de a una por vez, ver `runControlRound`) y la
+ * agenda con sus hechos; la base no deja duplicar un aviso abierto.
  */
 export async function recordFindings(
   findings: Finding[],

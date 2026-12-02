@@ -11,6 +11,7 @@ import {
   getAllowedEmailEntries,
   isAllowedEmail,
 } from "@/server/security/allowed-users";
+import { evaluateAgenda } from "@/lib/guardia-rules";
 import { hasSuspiciousEnd, nightDayOf, nightEnd } from "@/lib/nights";
 import { rankCandidateDomains } from "@/server/services/guardia/instances";
 import { pickMainDomain } from "@/server/services/planeta-projects";
@@ -473,5 +474,35 @@ describe("pickMainDomain", () => {
       "entradas.fiesta.test",
     );
     assert.equal(pickMainDomain([]), "");
+  });
+});
+
+describe("evaluateAgenda", () => {
+  const now = new Date("2026-12-05T03:00:00Z");
+  const minutesAgo = (minutes: number) =>
+    new Date(now.getTime() - minutes * 60_000);
+
+  it("no avisa si la agenda se leyó hace poco", () => {
+    const result = evaluateAgenda(minutesAgo(6), now, 1);
+    assert.deepEqual(result.findings, []);
+    assert.deepEqual(result.evaluated, ["agenda-vieja"]);
+  });
+
+  it("avisa cuando la agenda no se lee bien hace 15 minutos", () => {
+    const [finding] = evaluateAgenda(minutesAgo(20), now, 0).findings;
+    assert.equal(finding.rule, "agenda-vieja");
+    assert.equal(finding.severity, "warning");
+    assert.equal(finding.nightKey, null);
+    assert.match(finding.title, /hace 20 min/);
+  });
+
+  it("es crítico con una noche en curso", () => {
+    const [finding] = evaluateAgenda(minutesAgo(40), now, 2).findings;
+    assert.equal(finding.severity, "critical");
+  });
+
+  it("avisa si nunca se leyó bien", () => {
+    const [finding] = evaluateAgenda(null, now, 0).findings;
+    assert.match(finding.title, /todavía no se leyó/);
   });
 });

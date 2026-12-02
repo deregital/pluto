@@ -1,10 +1,12 @@
-import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
+import { and, asc, eq, gte, lte } from "drizzle-orm";
 
 import {
+  evaluateAgenda,
   evaluateInstance,
   evaluateNight,
   type Finding,
   looksLikeNaturalEnd,
+  STALE_AGENDA_MINUTES,
 } from "@/lib/guardia-rules";
 import {
   describeProjection,
@@ -28,7 +30,7 @@ import {
   nightDateKey,
 } from "@/lib/time";
 import { getDb } from "@/server/db";
-import { agendaEvents, instances, syncRuns, tenants } from "@/server/db/schema";
+import { agendaEvents, instances, tenants } from "@/server/db/schema";
 import {
   type FeedItem,
   getFeed,
@@ -51,16 +53,23 @@ import {
   saveNights,
   type StoredNight,
 } from "@/server/services/guardia/nights-store";
+import {
+  finishRun,
+  getRunStatus,
+  runFailure,
+  startRun,
+} from "@/server/services/guardia/runs";
 
 export { formatAgo };
 
 /**
  * El tablero de la guardia: las noches de la agenda que empiezan en las
  * próximas 18 horas o terminaron hace menos de 2, con sus métricas en vivo, su
- * proyección contra las noches anteriores y los avisos. Cada vez que se arma
- * es una vuelta de control: guarda el resumen de cada noche y evalúa las
- * reglas. Todo llega formateado (hora de Argentina) para que el navegador no
- * tenga que calcular nada con su propia zona horaria.
+ * proyección contra las noches anteriores y los avisos. Mirarlo no cambia
+ * nada: guardar cada noche y evaluar las reglas lo hace sólo la vuelta de
+ * control (`runControlRound`), de a una por vez. Todo llega formateado (hora
+ * de Argentina) para que el navegador no tenga que calcular nada con su
+ * propia zona horaria.
  */
 
 const HOURS_AHEAD = 18;
@@ -167,8 +176,17 @@ export type TonightBoard = {
   generatedAtLabel: string;
   showTests: boolean;
   agenda: {
+    /** Cuándo se leyó bien por última vez ("hace 3 min"). */
     lastRunLabel: string | null;
+    /** No se lee bien hace más de `STALE_AGENDA_MINUTES`. */
+    stale: boolean;
     failures: { name: string; error: string }[];
+  };
+  /** La vuelta de control: guarda las noches y abre o cierra los avisos. */
+  round: {
+    lastRunLabel: string | null;
+    /** Hace rato que no corre: los avisos del tablero pueden estar viejos. */
+    stale: boolean;
   };
   totals: {
     live: number;
@@ -667,15 +685,59 @@ export function findingsForNight(
   );
 }
 
+/** La vuelta de control corre cada 2 minutos: 3 sin correr ya es un problema. */
+const STALE_ROUND_MINUTES = 6;
+
+function isOlderThan(date: Date | null, now: Date, minutes: number) {
+  return !date || now.getTime() - date.getTime() >= minutes * 60_000;
+}
+
+/**
+ * Una vuelta de control: arma el tablero con las métricas en vivo, guarda cada
+ * noche y evalúa las reglas. Si ya hay otra corriendo (un schedule que se
+ * atrasó, dos disparos juntos), no hace nada: así una vuelta vieja nunca pisa
+ * lo que guardó una más nueva ni vuelve a abrir un aviso que ya se cerró.
+ */
+export async function runControlRound(now = new Date()) {
+  const runId = await startRun("vuelta", now);
+  if (runId === null) return { skipped: true as const, board: null };
+  try {
+    const board = await getTonightBoard(now, {
+      showTests: true,
+      persist: true,
+    });
+    await finishRun(runId, {
+      eventsSeen: board.nights.reduce(
+        (total, night) => total + night.eventCount,
+        0,
+      ),
+    });
+    return { skipped: false as const, board };
+  } catch (error) {
+    await finishRun(runId, { failures: [runFailure("Pluto", error)] }).catch(
+      (finishError) =>
+        console.error("[guardia/vuelta] Unable to close the run", {
+          error: finishError,
+        }),
+    );
+    throw error;
+  }
+}
+
+/**
+ * El tablero. Sin `persist` sólo lee: es lo que ve quien lo mira. Con
+ * `persist` también guarda las noches y los avisos, y eso lo hace sólo
+ * `runControlRound`, que se asegura de que no haya dos vueltas a la vez.
+ */
 export async function getTonightBoard(
   now = new Date(),
-  options: { showTests?: boolean } = {},
+  options: { showTests?: boolean; persist?: boolean } = {},
 ): Promise<TonightBoard> {
   const showTests = options.showTests ?? false;
   const db = getDb();
   const { startsFrom, startsTo } = boardQueryRange(now);
 
-  const [candidates, [lastRun], instanceRows] = await Promise.all([
+  const [candidates, runs, instanceRows] = await Promise.all([
     db
       .select({ event: agendaEvents, tenant: tenants, instance: instances })
       .from(agendaEvents)
@@ -688,12 +750,7 @@ export async function getTonightBoard(
         ),
       )
       .orderBy(asc(agendaEvents.startsAt), asc(agendaEvents.name)),
-    db
-      .select()
-      .from(syncRuns)
-      .where(eq(syncRuns.kind, "agenda"))
-      .orderBy(desc(syncRuns.startedAt))
-      .limit(1),
+    getRunStatus(),
     // Las que la agenda tocó en el último día: una que salió de Vercel deja de verse.
     db
       .select()
@@ -760,9 +817,9 @@ export async function getTonightBoard(
     return { night, analysis: analyzeNight(night, past, now) };
   });
 
-  // La vuelta de control: guardar cada noche y evaluar las reglas. Si la base
-  // falla, el tablero se muestra igual.
-  try {
+  // La vuelta de control: guardar cada noche y evaluar las reglas. Si falla, la
+  // vuelta queda como fallida; el tablero de quien mira no escribe nada.
+  if (options.persist) {
     await saveNights(
       analyzed.flatMap(({ night, analysis }) =>
         night.record
@@ -801,13 +858,22 @@ export async function getTonightBoard(
       findings.push(...result.findings);
       evaluated.push(...result.evaluated);
     }
+    const agenda = evaluateAgenda(
+      runs.agendaOkAt,
+      now,
+      analyzed.filter(
+        ({ night, analysis }) =>
+          stateAfterAnalysis(night, analysis) === "live" &&
+          !tests.has(night.instanceId),
+      ).length,
+    );
+    findings.push(...agenda.findings);
+    evaluated.push(...agenda.evaluated);
     await recordFindings(findings, evaluated, now);
     await resolveAlertsOfOtherNights(
       nights.map((night) => night.key),
       now,
     );
-  } catch (error) {
-    console.error("[guardia/tonight] Control round failed", { error });
   }
 
   const feed = await getFeed(now).catch((error) => {
@@ -843,10 +909,15 @@ export async function getTonightBoard(
     generatedAtLabel: formatClock(now),
     showTests,
     agenda: {
-      lastRunLabel: lastRun ? formatAgo(lastRun.startedAt, now) : null,
-      failures: (lastRun?.failures ?? [])
+      lastRunLabel: runs.agendaOkAt ? formatAgo(runs.agendaOkAt, now) : null,
+      stale: isOlderThan(runs.agendaOkAt, now, STALE_AGENDA_MINUTES),
+      failures: (runs.agendaLatest?.failures ?? [])
         .filter((failure) => showTests || !isTest(failure.instanceId))
         .map(({ name, error }) => ({ name, error })),
+    },
+    round: {
+      lastRunLabel: runs.vueltaAt ? formatAgo(runs.vueltaAt, now) : null,
+      stale: isOlderThan(runs.vueltaAt, now, STALE_ROUND_MINUTES),
     },
     totals: {
       live: live.length,

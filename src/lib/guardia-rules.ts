@@ -362,3 +362,39 @@ export function evaluateInstance(instance: RuleInstance) {
     : [];
   return { findings, evaluated: [key] };
 }
+
+/** La agenda corre cada 5 minutos: con esto sin leerse bien, algo anda mal. */
+export const STALE_AGENDA_MINUTES = 15;
+
+/**
+ * La agenda que no se actualiza: los eventos nuevos, los cambios de hora y los
+ * borrados dejan de verse. Con una noche en curso es crítico.
+ */
+export function evaluateAgenda(
+  lastOkAt: Date | null,
+  now: Date,
+  liveNights: number,
+) {
+  const key = "agenda-vieja";
+  const minutes = lastOkAt ? (now.getTime() - lastOkAt.getTime()) / MINUTE : null;
+  const stale = minutes === null || minutes >= STALE_AGENDA_MINUTES;
+  const findings: Finding[] = stale
+    ? [
+        {
+          key,
+          kind: "alert",
+          rule: "agenda-vieja",
+          severity: liveNights > 0 ? "critical" : "warning",
+          title:
+            minutes === null
+              ? "La agenda todavía no se leyó bien"
+              : `La agenda no se actualiza hace ${formatDuration(minutes)}`,
+          detail:
+            "Los eventos nuevos, los cambios de hora y los borrados no se ven hasta que vuelva a leerse.",
+          instanceId: null,
+          nightKey: null,
+        },
+      ]
+    : [];
+  return { findings, evaluated: [key] };
+}

@@ -91,6 +91,9 @@ export async function saveNights(list: NightToSave[], now: Date) {
         end`,
         updatedAt: sql`excluded.updated_at`,
       },
+      // Una lectura más vieja que la guardada no la pisa (las dos son ISO en
+      // UTC, así que se comparan como texto).
+      setWhere: sql`coalesce(excluded.record->>'asOf', '') >= coalesce(${nights.record}->>'asOf', '')`,
     });
 }
 

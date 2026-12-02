@@ -193,12 +193,16 @@ export const guardiaAlerts = pgTable(
 
 export type SyncFailure = { instanceId: string; name: string; error: string };
 
-/** Cada lectura de la agenda, para ver si corre y qué falló. */
+/**
+ * Cada vuelta de la agenda, del historial y de control: para ver si corren y
+ * qué falló. También es el turno: la base no deja dos abiertas del mismo
+ * tipo, así que dos vueltas nunca se pisan (ver `runs.ts`).
+ */
 export const syncRuns = pgTable(
   "sync_runs",
   {
     id: serial("id").primaryKey(),
-    kind: text("kind", { enum: ["agenda", "history"] }).notNull(),
+    kind: text("kind", { enum: ["agenda", "history", "vuelta"] }).notNull(),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
     instancesOk: integer("instances_ok").default(0).notNull(),
@@ -206,5 +210,11 @@ export const syncRuns = pgTable(
     eventsSeen: integer("events_seen").default(0).notNull(),
     failures: jsonb("failures").$type<SyncFailure[]>().default([]).notNull(),
   },
-  (table) => [index("sync_runs_started_at_idx").on(table.startedAt)],
+  (table) => [
+    index("sync_runs_started_at_idx").on(table.startedAt),
+    uniqueIndex("sync_runs_one_open_per_kind")
+      .on(table.kind)
+      .where(sql`${table.finishedAt} is null`),
+    index("sync_runs_kind_finished_at_idx").on(table.kind, table.finishedAt),
+  ],
 );
