@@ -59,6 +59,7 @@ import {
   runFailure,
   startRun,
 } from "@/server/services/guardia/runs";
+import { sendRoundToWhatsapp } from "@/server/services/guardia/whatsapp";
 
 export { formatAgo };
 
@@ -706,6 +707,9 @@ export async function runControlRound(now = new Date()) {
       showTests: true,
       persist: true,
     });
+    // Con la vuelta todavía tomada, así dos vueltas no mandan lo mismo. Nunca
+    // tira y tiene su tiempo máximo (ver `whatsapp.ts`).
+    await sendRoundToWhatsapp(board, now);
     await finishRun(runId, {
       eventsSeen: board.nights.reduce(
         (total, night) => total + night.eventCount,
