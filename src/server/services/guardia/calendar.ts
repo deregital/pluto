@@ -241,7 +241,8 @@ export async function getCalendarNights({
       locationName: night.locationName,
       eventCount: night.eventCount,
       eventNames: shortEventNames(group.map((row) => row.event.name)),
-      state: nightState(startsAt, endsAt, now),
+      // Si la guardia ya la cerró (la puerta cortó), no sigue "en curso".
+      state: saved?.closedAt ? "ended" : nightState(startsAt, endsAt, now),
       stats: record
         ? {
             valid: record.tickets.valid,

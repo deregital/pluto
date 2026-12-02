@@ -44,6 +44,7 @@ import {
 import {
   analyzeNight,
   buildNights,
+  stateAfterAnalysis,
   entryBars,
   type NightRow,
   type NightState,
@@ -371,7 +372,9 @@ export async function getNightDetail(
   const analysis = live
     ? analyzeNight(live, history, now)
     : { closed: true, projection: null, typicalOpenDelayMinutes: null };
-  const state: NightState = live?.state ?? "ended";
+  const state: NightState = live
+    ? stateAfterAnalysis(live, analysis)
+    : "ended";
 
   const minutesOpen = record
     ? (() => {

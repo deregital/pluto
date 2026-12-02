@@ -25,6 +25,11 @@ export type Finding = {
   detail: string | null;
   instanceId: string | null;
   nightKey: string | null;
+  /**
+   * Un hecho que se reescribe si cambian sus números (el cierre, si después
+   * entró más gente). Los demás hechos se guardan una sola vez.
+   */
+  refresh?: boolean;
 };
 
 export type RuleNight = {
@@ -43,8 +48,10 @@ export type RuleNight = {
   projection: NightProjection | null;
   /** Lo que suele tardar en abrir la puerta desde la hora de inicio. */
   typicalOpenDelayMinutes: number | null;
-  /** Ya cerró: 30 minutos sin ingresos después del fin. */
+  /** Ya cerró: ver `isNightClosed`. */
   closed: boolean;
+  /** Había cerrado y volvió a entrar gente. */
+  reopened?: { closedAt: Date; more: number } | null;
 };
 
 const MINUTE = 60_000;
@@ -92,6 +99,32 @@ function notice(
 }
 
 /**
+ * Si un corte de la puerta parece el final de la noche y no la puerta
+ * trabada. Lo usan la alarma de la puerta y el cierre de la noche.
+ * - Con noches anteriores: ya entró lo que suele entrar, o cortó a la hora en
+ *   que suelen cortar las otras noches (o hasta media hora antes).
+ * - Sin noches para comparar no se sabe a qué hora suele cortar: el final
+ *   normal deja un 20-30 % afuera, así que es el final si falta menos del 40 %.
+ */
+export function looksLikeNaturalEnd(
+  record: Pick<NightRecord, "tickets">,
+  projection: NightProjection | null,
+  lastEntry: Date,
+) {
+  const { valid, entered, pending } = record.tickets;
+  if (projection) {
+    if (entered >= projection.expected.low) return true;
+    return Boolean(
+      projection.usualLastEntryFrom &&
+        lastEntry.getTime() >=
+          projection.usualLastEntryFrom.getTime() -
+            NATURAL_END_MARGIN_MINUTES * MINUTE,
+    );
+  }
+  return valid > 0 && pending / valid < NO_HISTORY_PENDING_SHARE;
+}
+
+/**
  * La puerta se frenó de golpe: entraba gente a buen ritmo y hace un rato no
  * entra nadie, con muchas entradas todavía afuera. El final natural de la
  * noche (la cola se apaga de a poco) no cuenta.
@@ -108,25 +141,7 @@ function stoppedDoor(night: RuleNight, record: NightRecord, now: Date) {
   const peak = bestWindow(record.entriesPerMinute, 15)?.entries ?? 0;
   if (before < 10 || before < peak * 0.25) return null;
 
-  const projection = night.projection;
-  if (projection) {
-    // Ya entró lo que suele entrar.
-    if (entered >= projection.expected.low) return null;
-    // Cortó a la hora en que suelen cortar las otras noches (o poco antes):
-    // es el final de la noche, no la puerta trabada.
-    if (
-      projection.usualLastEntryFrom &&
-      lastEntry.getTime() >=
-        projection.usualLastEntryFrom.getTime() -
-          NATURAL_END_MARGIN_MINUTES * MINUTE
-    ) {
-      return null;
-    }
-  } else if (pending / valid < NO_HISTORY_PENDING_SHARE) {
-    // Sin noches para comparar no se sabe a qué hora suele cortar: el final
-    // normal deja un 20-30 % afuera, así que sólo avisa si falta mucho más.
-    return null;
-  }
+  if (looksLikeNaturalEnd(record, night.projection, lastEntry)) return null;
 
   return { lastEntry };
 }
@@ -285,15 +300,31 @@ export function evaluateNight(
     );
   }
 
-  if (night.closed) {
+  if (night.reopened && !night.closed) {
     findings.push(
       notice(
         night,
-        "cierre",
-        `Cerró ${night.tenantName}: ${n(entered)} de ${n(valid)} (${percent(entered, valid)} %)`,
-        null,
+        "volvio-a-entrar",
+        `Volvió a entrar gente en ${night.tenantName} después del cierre`,
+        `Cerró a las ${formatTime(night.reopened.closedAt)} y entraron ${n(night.reopened.more)} más.`,
+        "warning",
       ),
     );
+  }
+
+  if (night.closed) {
+    findings.push({
+      ...notice(
+        night,
+        "cierre",
+        `Cerró ${night.tenantName}: ${n(entered)} de ${n(valid)} (${percent(entered, valid)} %)`,
+        record.lastEntryAt
+          ? `Último ingreso a las ${formatTime(new Date(record.lastEntryAt))}.`
+          : null,
+      ),
+      // Si vuelve a cerrar con más gente, el cierre muestra los números nuevos.
+      refresh: true,
+    });
   }
 
   return { findings, evaluated };

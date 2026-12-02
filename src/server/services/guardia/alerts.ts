@@ -33,13 +33,46 @@ export async function recordFindings(
     await db
       .insert(guardiaAlerts)
       .values(
-        findings.map((finding) => ({
-          ...finding,
-          firstSeenAt: now,
-          lastSeenAt: now,
-        })),
+        findings.map(
+          ({ key, kind, rule, severity, title, detail, instanceId, nightKey }) => ({
+            key,
+            kind,
+            rule,
+            severity,
+            title,
+            detail,
+            instanceId,
+            nightKey,
+            firstSeenAt: now,
+            lastSeenAt: now,
+          }),
+        ),
       )
       .onConflictDoNothing();
+  }
+
+  // Los hechos que cambian de números (el cierre) se reescriben y suben en
+  // la lista, sólo si el texto cambió.
+  for (const finding of findings) {
+    if (finding.kind !== "notice" || !finding.refresh) continue;
+    await db
+      .update(guardiaAlerts)
+      .set({
+        title: finding.title,
+        detail: finding.detail,
+        firstSeenAt: now,
+        lastSeenAt: now,
+      })
+      .where(
+        and(
+          eq(guardiaAlerts.key, finding.key),
+          eq(guardiaAlerts.kind, "notice"),
+          or(
+            sql`${guardiaAlerts.title} is distinct from ${finding.title}`,
+            sql`${guardiaAlerts.detail} is distinct from ${finding.detail}`,
+          ),
+        ),
+      );
   }
 
   const open = findings.filter((finding) => finding.kind === "alert");

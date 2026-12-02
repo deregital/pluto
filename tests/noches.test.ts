@@ -28,7 +28,12 @@ import {
   nightKeyFromParam,
   parseNightKey,
 } from "@/server/services/guardia/nights-store";
-import { isNightClosed } from "@/server/services/guardia/tonight";
+import {
+  isDoneOnBoard,
+  isNightClosed,
+  reopenedSince,
+  stateAfterAnalysis,
+} from "@/server/services/guardia/tonight";
 
 const MINUTE = 60_000;
 
@@ -384,9 +389,145 @@ describe("las reglas de la guardia", () => {
     const late = record(100, [
       { minute: new Date(endsAt.getTime() + 10 * MINUTE).toISOString(), entries: 1 },
     ]);
-    assert.equal(isNightClosed(endsAt, late, new Date(endsAt.getTime() + 35 * MINUTE)), false);
-    assert.equal(isNightClosed(endsAt, late, new Date(endsAt.getTime() + 41 * MINUTE)), true);
-    assert.equal(isNightClosed(endsAt, null, new Date(endsAt.getTime() - MINUTE)), false);
+    const closed = (rec: NightRecord | null, at: Date) =>
+      isNightClosed({ startsAt: start, endsAt, record: rec, now: at });
+    assert.equal(closed(late, new Date(endsAt.getTime() + 35 * MINUTE)), false);
+    assert.equal(closed(late, new Date(endsAt.getTime() + 41 * MINUTE)), true);
+    assert.equal(closed(null, new Date(endsAt.getTime() - MINUTE)), false);
+  });
+
+  describe("cierre por corte de la puerta, antes de la hora de fin", () => {
+    // Como la noche del 1/12: el fin mal cargado la estira a 24 horas.
+    const endsAt = new Date(start.getTime() + 24 * 3_600_000);
+    const lastEntryOf = (points: { minute: string }[]) =>
+      new Date(points.at(-1)!.minute);
+    const after = (date: Date, minutes: number) =>
+      new Date(date.getTime() + minutes * MINUTE);
+    const projection = (
+      usualLastEntryFrom: Date | null,
+      low = 800,
+    ): NonNullable<RuleNight["projection"]> => ({
+      basis: 6,
+      attendance: { low: low / 1000, mid: 0.85, high: 0.9 },
+      expected: { low, mid: 850, high: 900 },
+      pace: null,
+      halfInside: null,
+      lastEntries: null,
+      usualLastEntryFrom,
+    });
+
+    it("cierra media hora después del último ingreso si cortó a la hora de siempre", () => {
+      const points = curve(start, Array(30).fill(25));
+      const last = lastEntryOf(points);
+      const usual = projection(after(last, -10));
+      const closed = (minutes: number) =>
+        isNightClosed({
+          startsAt: start,
+          endsAt,
+          record: record(1000, points),
+          projection: usual,
+          now: after(last, minutes),
+        });
+      assert.equal(closed(29), false);
+      assert.equal(closed(31), true);
+    });
+
+    it("una puerta trabada a mitad de la noche no cierra hasta las dos horas", () => {
+      const points = curve(start, Array(30).fill(25));
+      const last = lastEntryOf(points);
+      const stuck = projection(after(last, 120));
+      const closed = (minutes: number) =>
+        isNightClosed({
+          startsAt: start,
+          endsAt,
+          record: record(1000, points),
+          projection: stuck,
+          now: after(last, minutes),
+        });
+      assert.equal(closed(31), false);
+      assert.equal(closed(119), false);
+      assert.equal(closed(121), true);
+    });
+
+    it("sin noches anteriores, cierra con un cuarto afuera y espera si falta mucho más", () => {
+      const full = curve(start, Array(30).fill(25)); // 750 de 1.000
+      const half = curve(start, Array(16).fill(25)); // 400 de 1.000
+      const closed = (points: typeof full, minutes: number) =>
+        isNightClosed({
+          startsAt: start,
+          endsAt,
+          record: record(1000, points),
+          now: after(lastEntryOf(points), minutes),
+        });
+      assert.equal(closed(full, 31), true);
+      assert.equal(closed(half, 31), false);
+      assert.equal(closed(half, 121), true);
+    });
+
+    it("los escaneos de prueba de la tarde no cierran la noche", () => {
+      const tests = curve(new Date(start.getTime() - 5 * 3_600_000), [3]);
+      const closed = (at: Date) =>
+        isNightClosed({ startsAt: start, endsAt, record: record(1000, tests), now: at });
+      assert.equal(closed(new Date(start.getTime() - 60 * MINUTE)), false);
+      assert.equal(closed(new Date(start.getTime() + 3 * 3_600_000)), false);
+    });
+
+    it("si no entró nadie, cierra recién pasada la hora de fin", () => {
+      const closed = (at: Date) =>
+        isNightClosed({ startsAt: start, endsAt, record: record(1000, []), now: at });
+      assert.equal(closed(new Date(start.getTime() + 6 * 3_600_000)), false);
+      assert.equal(closed(after(endsAt, 31)), true);
+    });
+  });
+
+  it("al cerrar avisa el último ingreso y el aviso se reescribe si cambian los números", () => {
+    const points = curve(start, Array(30).fill(25));
+    const night = base({ record: record(1000, points), closed: true });
+    const closing = evaluateNight(night, new Date(start.getTime() + 3 * 3_600_000))
+      .findings.find((finding) => finding.rule === "cierre");
+    assert.ok(closing);
+    assert.equal(closing.refresh, true);
+    assert.equal(closing.title, "Cerró Egresas: 750 de 1.000 (75 %)");
+    assert.equal(closing.detail, "Último ingreso a las 00:29.");
+  });
+
+  it("si volvió a entrar gente después del cierre, lo avisa", () => {
+    const points = curve(start, Array(30).fill(25));
+    const night = base({
+      record: record(1000, points),
+      reopened: { closedAt: new Date(start.getTime() + 60 * MINUTE), more: 3 },
+    });
+    const found = evaluateNight(night, new Date(start.getTime() + 70 * MINUTE))
+      .findings.find((finding) => finding.rule === "volvio-a-entrar");
+    assert.ok(found);
+    assert.equal(found.detail, "Cerró a las 01:00 y entraron 3 más.");
+    assert.ok(
+      !rules({ ...night, closed: true }, new Date(start.getTime() + 2 * 3_600_000)).includes(
+        "volvio-a-entrar",
+      ),
+    );
+  });
+
+  it("cerrada, la noche deja de estar en curso y sale del tablero dos horas después", () => {
+    assert.equal(stateAfterAnalysis({ state: "live" }, { closed: true }), "ended");
+    assert.equal(stateAfterAnalysis({ state: "live" }, { closed: false }), "live");
+
+    const points = curve(start, Array(30).fill(25));
+    const saved = {
+      closedAt: new Date(start.getTime() + 60 * MINUTE),
+      record: record(1000, points),
+    };
+    const last = new Date(points.at(-1)!.minute);
+    assert.equal(isDoneOnBoard(saved, new Date(last.getTime() + 119 * MINUTE)), false);
+    assert.equal(isDoneOnBoard(saved, new Date(last.getTime() + 121 * MINUTE)), true);
+    assert.equal(isDoneOnBoard({ ...saved, closedAt: null }, new Date(last.getTime() + 300 * MINUTE)), false);
+
+    const later = record(1000, curve(start, [...Array(30).fill(25), 0, 0, 3]));
+    assert.deepEqual(reopenedSince(saved, { record: later }, { closed: false }), {
+      closedAt: saved.closedAt,
+      more: 3,
+    });
+    assert.equal(reopenedSince(saved, { record: later }, { closed: true }), null);
   });
 });
 
