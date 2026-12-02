@@ -1,23 +1,12 @@
 "use client";
 
-import {
-  eachDayOfInterval,
-  format,
-  isSameMonth,
-  parseISO,
-} from "date-fns";
+import { eachDayOfInterval, format, isSameMonth, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
-import {
-  ChevronLeft,
-  ChevronRight,
-  FlaskConical,
-  Search,
-} from "lucide-react";
+import { Search } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { ColorDot, TestBadge } from "@/components/guardia/GuardiaBoard";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type CalendarMode } from "@/lib/calendar-ranges";
 import { cn } from "@/lib/utils";
@@ -49,22 +38,7 @@ const STATE_LABEL = {
 } as const;
 
 function normalize(value: string) {
-  return value
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "");
-}
-
-function buildHref({
-  mode,
-  date,
-  tests,
-}: {
-  mode: CalendarMode;
-  date: string;
-  tests: boolean;
-}) {
-  return `/calendario?mode=${mode}&date=${date}${tests ? "&pruebas=1" : ""}`;
+  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
 /** Una noche en el calendario: con la franja del color de su instancia. */
@@ -110,7 +84,6 @@ export default function CalendarDashboard({
   instances,
   mode,
   range,
-  showTests,
 }: {
   nights: CalendarNight[];
   failures: CalendarFailure[];
@@ -125,7 +98,6 @@ export default function CalendarDashboard({
     nextDate: string;
     label: string;
   };
-  showTests: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [selectedInstance, setSelectedInstance] = useState("all");
@@ -171,7 +143,8 @@ export default function CalendarDashboard({
             acc.nights++;
             acc.valid += night.stats?.valid ?? 0;
             acc.raised += night.stats?.raised ?? 0;
-            if (night.state === "ended") acc.entered += night.stats?.entered ?? 0;
+            if (night.state === "ended")
+              acc.entered += night.stats?.entered ?? 0;
             return acc;
           },
           { nights: 0, valid: 0, entered: 0, raised: 0 },
@@ -182,36 +155,7 @@ export default function CalendarDashboard({
   const daysWithNights = days.filter(({ key }) => byDay.has(key));
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 pb-10 pt-24">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight">Calendario</h1>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant={mode === "month" ? "default" : "outline"}>
-            <Link href={buildHref({ mode: "month", date: range.date, tests: showTests })}>
-              Mes
-            </Link>
-          </Button>
-          <Button asChild variant={mode === "weekend" ? "default" : "outline"}>
-            <Link
-              href={buildHref({ mode: "weekend", date: range.date, tests: showTests })}
-            >
-              Fin de semana
-            </Link>
-          </Button>
-          <Button asChild variant={showTests ? "secondary" : "outline"}>
-            <Link
-              href={buildHref({ mode, date: range.date, tests: !showTests })}
-              aria-pressed={showTests}
-            >
-              <FlaskConical aria-hidden />
-              Pruebas
-            </Link>
-          </Button>
-
-        </div>
-      </header>
-
+    <div className="flex flex-col gap-5">
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Total label="Noches" value={n(totals.nights)} />
         <Total label="Entradas" value={n(totals.valid)} />
@@ -229,58 +173,34 @@ export default function CalendarDashboard({
         </p>
       )}
 
-      <section className="flex flex-col gap-3 rounded-md border bg-card p-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-2">
-          <Button asChild variant="outline" size="icon">
-            <Link
-              aria-label="Período anterior"
-              href={buildHref({ mode, date: range.previousDate, tests: showTests })}
-            >
-              <ChevronLeft />
-            </Link>
-          </Button>
-          <p className="w-full max-w-48 flex-1 text-center font-medium first-letter:uppercase">
-            {range.label}
-          </p>
-          <Button asChild variant="outline" size="icon">
-            <Link
-              aria-label="Período siguiente"
-              href={buildHref({ mode, date: range.nextDate, tests: showTests })}
-            >
-              <ChevronRight />
-            </Link>
-          </Button>
+      <section className="flex flex-col gap-2 sm:flex-row">
+        <div className="relative w-full sm:max-w-72">
+          <Input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Buscar productora, evento o lugar"
+            aria-label="Buscar productora, evento o lugar"
+            className="pr-9"
+          />
+          <Search
+            className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
         </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative w-full sm:max-w-72">
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Buscar productora, evento o lugar"
-              aria-label="Buscar productora, evento o lugar"
-              className="pr-9"
-            />
-            <Search
-              className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden
-            />
-          </div>
-          <select
-            value={selectedInstance}
-            aria-label="Instancia"
-            onChange={(event) => setSelectedInstance(event.target.value)}
-            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-auto"
-          >
-            <option value="all">Todas las instancias</option>
-            {instances.map((instance) => (
-              <option key={instance.id} value={instance.id}>
-                {instance.name}
-                {instance.isTest ? " (prueba)" : ""}
-              </option>
-            ))}
-          </select>
-        </div>
+        <select
+          value={selectedInstance}
+          aria-label="Instancia"
+          onChange={(event) => setSelectedInstance(event.target.value)}
+          className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-auto"
+        >
+          <option value="all">Todas las instancias</option>
+          {instances.map((instance) => (
+            <option key={instance.id} value={instance.id}>
+              {instance.name}
+              {instance.isTest ? " (prueba)" : ""}
+            </option>
+          ))}
+        </select>
       </section>
 
       {instances.length > 0 && (
@@ -307,13 +227,18 @@ export default function CalendarDashboard({
       ) : (
         <>
           {/* En el celular, sólo los días con noches, uno abajo del otro. */}
-          <section aria-label="Noches por día" className="flex flex-col gap-4 md:hidden">
+          <section
+            aria-label="Noches por día"
+            className="flex flex-col gap-4 md:hidden"
+          >
             {daysWithNights.map(({ day, key }) => (
               <div key={key}>
                 <h2
                   className={cn(
                     "text-sm font-medium first-letter:uppercase",
-                    key === range.today ? "text-foreground" : "text-muted-foreground",
+                    key === range.today
+                      ? "text-foreground"
+                      : "text-muted-foreground",
                   )}
                 >
                   {format(day, "EEEE d 'de' MMMM", { locale: es })}
@@ -353,7 +278,8 @@ export default function CalendarDashboard({
                     <p
                       className={cn(
                         "flex size-7 items-center justify-center rounded-full text-sm font-semibold",
-                        key === range.today && "bg-primary text-primary-foreground",
+                        key === range.today &&
+                          "bg-primary text-primary-foreground",
                       )}
                     >
                       {format(day, "d")}
@@ -389,7 +315,10 @@ export default function CalendarDashboard({
               </thead>
               <tbody>
                 {filtered.map((night) => (
-                  <tr key={`${night.key}-row`} className="border-b last:border-0">
+                  <tr
+                    key={`${night.key}-row`}
+                    className="border-b last:border-0"
+                  >
                     <td className="py-2 pr-4 tabular-nums">
                       <Link
                         href={night.href}
@@ -426,7 +355,7 @@ export default function CalendarDashboard({
           </div>
         </section>
       )}
-    </main>
+    </div>
   );
 }
 

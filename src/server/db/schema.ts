@@ -18,7 +18,7 @@ import type { NightRecord } from "@/lib/night-record";
 /**
  * Base propia de Pluto para la guardia. Guarda lo que Pluto lee de cada
  * instalación (la agenda), el resumen de cada noche, los avisos de la guardia
- * y lo que decidimos de cada instalación (color, si es de prueba). Nunca datos
+ * y qué instalaciones son de prueba. Nunca datos
  * personales de compradores: las instalaciones sólo le devuelven totales.
  */
 
@@ -41,6 +41,8 @@ export const instances = pgTable("instances", {
   lastErrorAt: timestamptz("last_error_at"),
   /** La última vez que se leyeron sus noches anteriores (el historial). */
   historySyncedAt: timestamptz("history_synced_at"),
+  /** Su `NEXT_PUBLIC_HUE` en Vercel: el color con que se la reconoce en Pluto. */
+  hue: integer("hue"),
   createdAt: timestamptz("created_at").defaultNow().notNull(),
   updatedAt: timestamptz("updated_at").defaultNow().notNull(),
 });
@@ -110,7 +112,10 @@ export const agendaEvents = pgTable(
 export const instanceSettings = pgTable("instance_settings", {
   /** El mismo id que `instances.id` (el proyecto de Vercel). */
   instanceId: text("instance_id").primaryKey(),
-  /** Uno de los colores de `INSTANCE_COLORS`; null hasta que se le asigna. */
+  /**
+   * Ya no se usa (el color sale del hue de la instancia). Se borra en una
+   * migración aparte, cuando ningún deploy la lea.
+   */
   color: text("color"),
   /** De prueba: no cuenta en los totales y se esconde salvo que se pida. */
   isTest: boolean("is_test").default(false).notNull(),

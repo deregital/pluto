@@ -43,7 +43,7 @@ function errorMessage(error: unknown) {
 
 /** Prueba los dominios de la instalación, empezando por el que anduvo la última vez. */
 export async function readAgenda(
-  instance: GuardiaInstance,
+  instance: Pick<GuardiaInstance, "candidates">,
   lastBaseUrl: string | undefined,
   window: { from: Date; to: Date },
 ) {
@@ -244,6 +244,8 @@ async function storeAgenda(
 
     const instanceValues = {
       name: instance.name,
+      // Si esta vez no se pudo leer el hue, queda el de antes.
+      ...(instance.hue !== null ? { hue: instance.hue } : {}),
       baseUrl,
       mode: agenda.instance.mode,
       commitSha: version.commitSha,

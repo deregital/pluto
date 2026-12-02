@@ -1,6 +1,12 @@
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 
 import GuardiaBoard from "@/components/guardia/GuardiaBoard";
+import GuardiaHeader from "@/components/guardia/GuardiaHeader";
+import {
+  LoadingLabel,
+  TilesSkeleton,
+} from "@/components/loading/Skeletons";
 import { auth } from "@/server/auth";
 import { getTonightBoard } from "@/server/services/guardia/tonight";
 
@@ -25,10 +31,29 @@ export default async function GuardiaPage({
     );
   }
 
-  const { pruebas } = await searchParams;
+  const showTests = (await searchParams).pruebas === "1";
   return (
-    <GuardiaBoard
-      board={await getTonightBoard(new Date(), { showTests: pruebas === "1" })}
-    />
+    <main className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pb-10 pt-24">
+      <GuardiaHeader showTests={showTests} />
+      {/* Con otra clave, prender o apagar "Pruebas" muestra que está
+          cargando; la actualización de cada 30 segundos no. */}
+      <Suspense
+        key={String(showTests)}
+        fallback={
+          <div className="flex flex-col gap-6">
+            <div className="-mt-4">
+              <LoadingLabel text="Leyendo las métricas de las noches…" />
+            </div>
+            <TilesSkeleton />
+          </div>
+        }
+      >
+        <Board showTests={showTests} />
+      </Suspense>
+    </main>
   );
+}
+
+async function Board({ showTests }: { showTests: boolean }) {
+  return <GuardiaBoard board={await getTonightBoard(new Date(), { showTests })} />;
 }

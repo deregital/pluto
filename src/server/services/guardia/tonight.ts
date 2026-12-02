@@ -34,7 +34,8 @@ import {
   resolveAlertsOfOtherNights,
 } from "@/server/services/guardia/alerts";
 import type { NightMetrics } from "@/server/services/guardia/instance-api";
-import { getInstanceSettings } from "@/server/services/guardia/instance-settings";
+import { instanceColor } from "@/lib/instance-colors";
+import { getTestInstanceIds } from "@/server/services/guardia/instance-settings";
 import {
   fetchMetricsFor,
   metricsKey,
@@ -646,12 +647,14 @@ export async function getTonightBoard(
     now,
   );
 
-  const [settings, history] = await Promise.all([
-    getInstanceSettings(
-      [...instanceRows, ...rows.map((row) => row.instance)]
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((row) => row.id),
-    ),
+  const hues = new Map(
+    [...instanceRows, ...rows.map((row) => row.instance)].map((row) => [
+      row.id,
+      row.hue,
+    ]),
+  );
+  const [tests, history] = await Promise.all([
+    getTestInstanceIds(),
     getHistoryFor(
       nights,
       nights.map((night) => night.nightDate).sort().at(-1) ?? "9999-12-31",
@@ -715,15 +718,14 @@ export async function getTonightBoard(
     return [] as FeedItem[];
   });
 
-  const isTest = (id: string | null) =>
-    id !== null && (settings.get(id)?.isTest ?? false);
+  const isTest = (id: string | null) => id !== null && tests.has(id);
   const boardNights: BoardNight[] = analyzed.map(({ night, analysis }) => {
     // El resumen entero (con la curva) no viaja al navegador.
     const rest: Partial<TonightNight> = { ...night };
     delete rest.record;
     return {
       ...(rest as Omit<TonightNight, "record">),
-      colorHex: settings.get(night.instanceId)?.colorHex ?? "",
+      colorHex: instanceColor(hues.get(night.instanceId)),
       isTest: isTest(night.instanceId),
       closed: analysis.closed,
       projection: analysis.projection
@@ -773,7 +775,7 @@ export async function getTonightBoard(
         versionLabel: versionLabel(row),
         lastSyncLabel: formatAgo(row.lastSyncedAt, now),
         error: row.lastError,
-        colorHex: settings.get(row.id)?.colorHex ?? "",
+        colorHex: instanceColor(row.hue),
         isTest: isTest(row.id),
       })),
   };

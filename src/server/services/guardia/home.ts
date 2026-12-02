@@ -5,7 +5,7 @@ import { getDb } from "@/server/db";
 import { agendaEvents, instances, tenants } from "@/server/db/schema";
 import { countOpenAlerts } from "@/server/services/guardia/alerts";
 import {
-  getInstanceSettings,
+  getTestInstanceIds,
   isGuardiaDbConfigured,
 } from "@/server/services/guardia/instance-settings";
 import {
@@ -40,10 +40,7 @@ export async function getHomeSummary(now = new Date()): Promise<HomeSummary> {
       .orderBy(asc(agendaEvents.startsAt)),
     db.select({ id: instances.id }).from(instances),
   ]);
-  const settings = await getInstanceSettings(instanceRows.map((row) => row.id));
-  const tests = [...settings.values()]
-    .filter((setting) => setting.isTest)
-    .map((setting) => setting.instanceId);
+  const tests = [...(await getTestInstanceIds())];
 
   const nights = [...groupIntoNights(rows).values()]
     .filter((group) => !tests.includes(group[0].instance.id))
