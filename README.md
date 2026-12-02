@@ -40,7 +40,11 @@ redeploys.
   compared with previous nights, attendance by event and ticket type, and the
   closing summary. Schedules (see `vercel.json`): the agenda every 5 minutes,
   a control round every 2 minutes (metrics, saved nights, rules) and the
-  history of previous nights once a day. Instances only return totals.
+  history of previous nights once a day. Instances only return totals. With
+  PostHog configured, the control round also runs a system layer that only
+  Pluto sees: door phones without their ticket list, scans that don't upload,
+  a lagging scanner, bursts of rejected scans, normal mode at the door, paid
+  orders without tickets and invitations that keep failing.
 - 🔁 **Credentials webhook** — an HMAC-signed `POST /api/credentials` endpoint to
   configure a project's Mercado Pago credentials by hostname and redeploy.
 
@@ -95,6 +99,8 @@ documents what each variable is for. At a glance:
 | `PLUTO_ALLOWED_EMAILS` | Who can sign in: emails or `@domains`, comma separated. Empty means nobody. |
 | `PLUTO_DATABASE_URL` | Pluto's own Postgres for the guardia (agenda and sync runs). |
 | `CRON_SECRET` | Secret Vercel sends to the guardia schedules. |
+| `POSTHOG_PERSONAL_API_KEY` / `POSTHOG_PROJECT_ID` | Optional. PostHog personal API key with the "Query Read" scope, and the project it reads, for the guardia's system layer. Without them that layer is off. |
+| `POSTHOG_API_HOST` | Optional. PostHog's API host; defaults to `https://us.posthog.com`. |
 
 ## Available scripts
 
