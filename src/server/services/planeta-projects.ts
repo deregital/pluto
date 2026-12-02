@@ -67,6 +67,46 @@ const getProjectDomains = cache(async (projectId: string) => {
   return domains ?? [];
 });
 
+export type ProjectDomain = {
+  name?: string;
+  apexName?: string;
+  redirect?: string | null;
+  createdAt?: number;
+};
+
+/** Los dominios que sirven el sitio: ni redirecciones ni comodines. */
+function servingDomains(domains: ProjectDomain[]) {
+  return domains.filter(
+    (domain): domain is ProjectDomain & { name: string } =>
+      Boolean(domain.name) &&
+      !domain.redirect &&
+      !domain.name!.startsWith("*."),
+  );
+}
+
+/**
+ * El dominio con que se reconoce un proyecto. Vercel los devuelve del más
+ * nuevo al más viejo, así que el primero puede ser una redirección agregada
+ * después (por ejemplo, el `www.` de otra marca). Se elige uno que sirva,
+ * primero el dominio raíz, dejando el panel y los de vercel.app para el final,
+ * y entre varios el más viejo.
+ */
+export function pickMainDomain(domains: ProjectDomain[]) {
+  const rank = (domain: ProjectDomain & { name: string }) => {
+    const name = domain.name.toLowerCase();
+    if (name.endsWith(".vercel.app")) return 3;
+    if (name.startsWith("admin.")) return 2;
+    return domain.apexName && name === domain.apexName.toLowerCase() ? 0 : 1;
+  };
+  const [best] = servingDomains(domains).sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (a.createdAt ?? Number.MAX_SAFE_INTEGER) -
+        (b.createdAt ?? Number.MAX_SAFE_INTEGER),
+  );
+  return best?.name ?? domains.find((domain) => domain.name)?.name ?? "";
+}
+
 /** All verified domains (production + preview) for hostname lookup. */
 async function getAllProjectDomainNames(projectId: string) {
   const { domains } = await vercelApi
@@ -86,15 +126,16 @@ async function getAllProjectDomainNames(projectId: string) {
 /** Los dominios de producción verificados de un proyecto, en el orden de Vercel. */
 export async function getProjectProductionDomainNames(projectId: string) {
   const domains = await getProjectDomains(projectId);
-  return domains
-    .map((domain) => domain.name?.toLowerCase())
-    .filter(Boolean) as string[];
+  // Una redirección no responde los pedidos de la guardia.
+  return servingDomains(domains as ProjectDomain[]).map((domain) =>
+    domain.name.toLowerCase(),
+  );
 }
 
 async function getProjectProductionDomain(projectId: string) {
   const domains = await getProjectDomains(projectId);
 
-  return domains[0]?.name ?? "";
+  return pickMainDomain(domains as ProjectDomain[]);
 }
 
 async function getPlanetaProjectItems() {

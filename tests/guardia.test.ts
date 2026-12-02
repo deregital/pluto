@@ -13,6 +13,7 @@ import {
 } from "@/server/security/allowed-users";
 import { hasSuspiciousEnd, nightDayOf, nightEnd } from "@/lib/nights";
 import { rankCandidateDomains } from "@/server/services/guardia/instances";
+import { pickMainDomain } from "@/server/services/planeta-projects";
 import type { NightMetrics } from "@/server/services/guardia/instance-api";
 import { historyRange } from "@/server/services/guardia/history";
 import {
@@ -427,5 +428,50 @@ describe("noches de un solo día", () => {
 
     const nextWeek = buildNights([row], new Date("2026-12-09T04:00:00.000Z"));
     assert.deepEqual(nextWeek, [], "una semana después ya no aparece");
+  });
+});
+
+describe("pickMainDomain", () => {
+  it("muestra el dominio que sirve, no la redirección agregada después", () => {
+    // Como los devuelve Vercel: del más nuevo al más viejo.
+    const domains = [
+      {
+        name: "www.otra-marca.test",
+        apexName: "otra-marca.test",
+        redirect: "otra-marca.test",
+        createdAt: 4,
+      },
+      { name: "*.tickets.test", apexName: "tickets.test", redirect: null, createdAt: 3 },
+      { name: "tickets.test", apexName: "tickets.test", redirect: null, createdAt: 2 },
+      {
+        name: "www.tickets.test",
+        apexName: "tickets.test",
+        redirect: "tickets.test",
+        createdAt: 1,
+      },
+    ];
+    assert.equal(pickMainDomain(domains), "tickets.test");
+  });
+
+  it("si el raíz redirige al www, muestra el www", () => {
+    assert.equal(
+      pickMainDomain([
+        { name: "fiesta.test", apexName: "fiesta.test", redirect: "www.fiesta.test", createdAt: 2 },
+        { name: "www.fiesta.test", apexName: "fiesta.test", redirect: null, createdAt: 1 },
+      ]),
+      "www.fiesta.test",
+    );
+  });
+
+  it("deja el panel y vercel.app para el final, y sin dominios no rompe", () => {
+    assert.equal(
+      pickMainDomain([
+        { name: "app.vercel.app", apexName: "vercel.app", redirect: null, createdAt: 1 },
+        { name: "admin.fiesta.test", apexName: "fiesta.test", redirect: null, createdAt: 2 },
+        { name: "entradas.fiesta.test", apexName: "fiesta.test", redirect: null, createdAt: 3 },
+      ]),
+      "entradas.fiesta.test",
+    );
+    assert.equal(pickMainDomain([]), "");
   });
 });

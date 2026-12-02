@@ -15,7 +15,11 @@ import {
   updateProjectSchema,
 } from "@/server/schemas/project";
 import { createDatabase } from "@/server/services/database-client";
-import { getPlanetaProjects } from "@/server/services/planeta-projects";
+import {
+  getPlanetaProjects,
+  pickMainDomain,
+  type ProjectDomain,
+} from "@/server/services/planeta-projects";
 import {
   addInstanceOriginToS3Cors,
   removeCORSFromS3Bucket,
@@ -537,7 +541,9 @@ export const vercelRouter = router({
         });
         return {
           ...project,
-          domain: `https://${domains.domains?.[0]?.name}`,
+          domain: `https://${pickMainDomain(
+            (domains.domains ?? []) as ProjectDomain[],
+          )}`,
         };
       }),
     );
