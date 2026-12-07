@@ -3,6 +3,7 @@ import type { Severity } from "@/lib/guardia-rules";
 import {
   bestWindow,
   comparableNights,
+  entriesInLast,
   type NightRecord,
 } from "@/lib/night-record";
 import {
@@ -24,10 +25,14 @@ import type { BoardNight } from "@/server/services/guardia/tonight";
  * tablero, los avisos de `guardia_alerts` y lo que ya se mandó, y devuelve los
  * envíos. Al grupo va sólo lo que pide atención; lo demás queda en el tablero:
  * 1. Unos 90 minutos antes de abrir, una vez: todo listo o qué falta.
- * 2. Con la puerta abierta, cada 10 minutos: un resumen fijo.
+ * 2. Con la puerta abierta, un resumen fijo al ritmo de la puerta: cada 10
+ *    minutos si entra gente, cada 30 si entra poca y ninguno si hace una hora
+ *    que casi no entra nadie (ver `doorPace`).
  * 3. Cada alerta al abrirse, un "sigue" cada 15 minutos como mucho mientras
  *    siga abierta y un "resuelto" al cerrarse.
- * 4. Al cerrar la noche: el total, la comparación con las anteriores y el link.
+ * 4. Cada entrada usada dos veces, al momento y una sola vez: las que llegan
+ *    en la misma vuelta, juntas en un mensaje.
+ * 5. Al cerrar la noche: el total, la comparación con las anteriores y el link.
  * Las noches chicas y las instalaciones de prueba no mandan nada.
  */
 
@@ -37,6 +42,7 @@ export type MessageKind =
   | "alerta"
   | "sigue"
   | "resuelto"
+  | "escaneo-doble"
   | "cierre";
 
 export type WhatsappNight = Pick<
@@ -170,11 +176,32 @@ export type PlanInput = {
 const MINUTE = 60_000;
 /** Debajo de esto, la noche no manda nada. */
 export const SMALL_NIGHT_TICKETS = 100;
+/** Con la puerta movida (entra gente), un resumen cada 10 minutos. */
 export const SUMMARY_EVERY_MINUTES = 10;
+/** Con la puerta lenta, uno cada 30. */
+export const SLOW_SUMMARY_EVERY_MINUTES = 30;
+/**
+ * La puerta está movida con esto o más en los últimos 20 minutos (los dos
+ * tramos de 10 del resumen). Con menos, lenta; con menos en toda la última
+ * hora, quieta: sin resúmenes hasta que se vuelva a mover o cierre.
+ */
+export const DOOR_MOVING_ENTRIES = 5;
+export const QUIET_DOOR_MINUTES = 60;
 /** Las vueltas corren cada 2 minutos con un poco de demora: 9 ya son 10. */
-const SUMMARY_MIN_GAP_MINUTES = SUMMARY_EVERY_MINUTES - 1;
+const ROUND_SLACK_MINUTES = 1;
 export const STILL_OPEN_EVERY_MINUTES = 15;
-export const GUARDIA_SILENCE_MINUTES = 15;
+/**
+ * Si la guardia de Hermes no recibe nada en este rato, avisa "Sin novedades"
+ * (y repite cada 30 minutos). Tiene que ser más largo que el resumen de la
+ * puerta lenta, con margen: si no, sale entre resumen y resumen. Con la puerta
+ * quieta sí sale, y eso dice lo que pasa: no hay novedades.
+ */
+export const GUARDIA_SILENCE_MINUTES = SLOW_SUMMARY_EVERY_MINUTES + 10;
+/**
+ * Una entrada usada dos veces es noticia un rato: si la llave se prende a
+ * mitad de la noche, las de antes no salen.
+ */
+export const DOUBLE_SCAN_FRESH_MINUTES = 15;
 /** El aviso de antes de abrir sale si se vio hace menos que esto. */
 const PRE_OPEN_FRESH_MINUTES = 30;
 /** Un "resuelto" más viejo que esto ya no se manda. */
@@ -195,6 +222,7 @@ const FINAL_ERRORS = new Set(["cuerpo_invalido", "idempotencia_distinta"]);
 const PRIORITY: Record<MessageKind | "critico", number> = {
   critico: 0,
   alerta: 1,
+  "escaneo-doble": 1,
   resuelto: 2,
   cierre: 3,
   "pre-apertura": 4,
@@ -245,6 +273,40 @@ export function isSmallNight(
 ) {
   const tickets = nightTickets(night, stored);
   return tickets !== null && tickets < SMALL_NIGHT_TICKETS;
+}
+
+/**
+ * Cuánto se mueve la puerta, para el ritmo de los resúmenes: `busy` si entró
+ * gente en los últimos 20 minutos, `slow` si entró poca, `quiet` si casi nadie
+ * en la última hora (lo dice la curva guardada en esta misma vuelta) y
+ * `unknown` si esta vuelta no trajo métricas.
+ */
+export type DoorPace = "busy" | "slow" | "quiet" | "unknown";
+
+export function doorPace(
+  night: Pick<WhatsappNight, "metrics">,
+  stored: StoredNightLite | undefined,
+  now: Date,
+): DoorPace {
+  const metrics = night.metrics;
+  if (!metrics) return "unknown";
+  if (metrics.last10Minutes + metrics.previous10Minutes >= DOOR_MOVING_ENTRIES) {
+    return "busy";
+  }
+  const curve = stored?.record.entriesPerMinute;
+  if (curve && entriesInLast(curve, now, QUIET_DOOR_MINUTES) < DOOR_MOVING_ENTRIES) {
+    return "quiet";
+  }
+  return "slow";
+}
+
+/**
+ * Cada cuántos minutos sale el resumen con la puerta así; null, ninguno. Sin
+ * métricas sigue cada 10, como siempre: el resumen dice que no llegaron.
+ */
+export function summaryEveryMinutes(pace: DoorPace) {
+  if (pace === "quiet") return null;
+  return pace === "slow" ? SLOW_SUMMARY_EVERY_MINUTES : SUMMARY_EVERY_MINUTES;
 }
 
 // ---------------------------------------------------------------- Textos ---
@@ -311,7 +373,7 @@ function doorLine(
   return `- Puerta: quieta, último ingreso ${metrics.lastEntryLabel}`;
 }
 
-/** Cada 10 minutos con la puerta abierta: siempre las mismas líneas. */
+/** Con la puerta abierta, al ritmo de la puerta: siempre las mismas líneas. */
 export function summaryMessage(
   night: WhatsappNight,
   context: { doorStopped: boolean; openAlerts: number },
@@ -346,6 +408,37 @@ export function alertMessage(
     nivel: nivelFor(alert.severity),
     titulo: fitTitle(alert.title),
     texto: lines(alert.detail ?? "Sin más detalle.", link),
+  };
+}
+
+/**
+ * Entradas que se usaron dos veces: dos celulares las aceptaron sin conexión.
+ * Sólo la cuenta, nunca de quién ni qué entrada; el detalle está en la noche.
+ */
+export function doubleScanMessage(
+  night: Pick<WhatsappNight, "tenantName">,
+  notices: Pick<AlertRow, "severity">[],
+  link: string | null,
+): Body {
+  const count = notices.length;
+  const severity: Severity = notices.some((row) => row.severity === "critical")
+    ? "critical"
+    : notices.some((row) => row.severity === "warning")
+      ? "warning"
+      : "info";
+  return {
+    nivel: nivelFor(severity),
+    titulo: fitTitle(
+      count === 1
+        ? `Una entrada se usó dos veces en ${night.tenantName}`
+        : `${formatNumber(count)} entradas se usaron dos veces en ${night.tenantName}`,
+    ),
+    texto: lines(
+      count === 1
+        ? "Dos celulares la aceptaron sin conexión."
+        : `${formatNumber(count)} entradas se usaron dos veces en los últimos minutos: cada una la aceptaron dos celulares sin conexión.`,
+      link,
+    ),
   };
 }
 
@@ -581,6 +674,47 @@ export function planWhatsapp(input: PlanInput): WhatsappPlan {
     });
   };
 
+  /**
+   * Las entradas usadas dos veces de una noche: el reintento de lo que no
+   * salió y un solo mensaje con las nuevas. Un envío cubre todo lo anotado
+   * hasta la vuelta en que se pidió (los avisos se anotan en esa misma vuelta,
+   * antes de WhatsApp): así cada una sale una vez, aunque lleguen varias juntas.
+   */
+  const planDoubleScans = (night: WhatsappNight) => {
+    const base = {
+      kind: "escaneo-doble" as const,
+      nightKey: night.key,
+      priority: PRIORITY["escaneo-doble"],
+    };
+    const earlier = sent.filter(
+      (row) => row.kind === "escaneo-doble" && row.nightKey === night.key,
+    );
+    for (const row of earlier) {
+      // Siempre con el cuerpo guardado; armarlo de nuevo es por las dudas.
+      once(row.sendKey, { ...base, alertId: row.alertId }, () =>
+        doubleScanMessage(night, [{ severity: "warning" }], linkOf(night.key)),
+      );
+    }
+    const fresh = alerts
+      .filter((row) => {
+        if (row.kind !== "notice" || row.rule !== "escaneo-doble") return false;
+        if (row.nightKey !== night.key) return false;
+        // Anotado en esta vuelta o antes, y hace poco.
+        const age = minutesBetween(row.firstSeenAt, now);
+        if (age < 0 || age > DOUBLE_SCAN_FRESH_MINUTES) return false;
+        return !earlier.some((done) => row.firstSeenAt <= done.createdAt);
+      })
+      .sort(
+        (a, b) =>
+          a.firstSeenAt.getTime() - b.firstSeenAt.getTime() || a.id - b.id,
+      );
+    const sendKey = keyOf("escaneo-doble", night.key, minuteStamp(now));
+    if (fresh.length === 0 || byKey.has(sendKey)) return;
+    once(sendKey, { ...base, alertId: fresh[0].id }, () =>
+      doubleScanMessage(night, fresh, linkOf(night.key)),
+    );
+  };
+
   // --- Las noches: antes de abrir, la puerta abierta y el cierre.
   for (const night of nights) {
     if (muted(night)) continue;
@@ -640,6 +774,7 @@ export function planWhatsapp(input: PlanInput): WhatsappPlan {
         });
       }
 
+      // El primero sale siempre, al abrir; después, al ritmo de la puerta.
       const last = latest(
         sent.filter(
           (row) =>
@@ -648,7 +783,14 @@ export function planWhatsapp(input: PlanInput): WhatsappPlan {
             row.status !== "failed",
         ),
       );
-      if (!last || minutesBetween(sentTime(last), now) >= SUMMARY_MIN_GAP_MINUTES) {
+      const every = summaryEveryMinutes(
+        doorPace(night, input.stored.get(night.key), now),
+      );
+      if (
+        !last ||
+        (every !== null &&
+          minutesBetween(sentTime(last), now) >= every - ROUND_SLACK_MINUTES)
+      ) {
         const body = summaryMessage(
           night,
           {
@@ -669,6 +811,8 @@ export function planWhatsapp(input: PlanInput): WhatsappPlan {
         });
       }
     }
+
+    if (!night.closed) planDoubleScans(night);
 
     if (night.closed && watched(night.key)) {
       once(
