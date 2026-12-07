@@ -471,7 +471,7 @@ describe("WhatsApp en la base", { skip: !testUrl }, () => {
     const [closing] = messages(calls);
     assert.equal(closing.body.titulo, "Cerró Productora vie 4/12");
     assert.match(closing.body.texto, /- Entraron: 1\.230 de 1\.500 \(82 %\)/);
-    assert.match(closing.body.texto, /- La anterior \(vie 27\/11\): 1\.100 de 1\.400 \(79 %\)/);
+    assert.match(closing.body.texto, /- El anterior \(vie 27\/11\): 1\.100 de 1\.400 \(79 %\)/);
     assert.equal(closing.body.guardia_id, "g_2");
     assert.deepEqual(calls[1], { type: "end", id: "g_2" });
 

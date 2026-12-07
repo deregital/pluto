@@ -485,7 +485,7 @@ function comparisonLines(today: NightRecord["tickets"], past: PastNight[]) {
           ? "por debajo de lo habitual"
           : "dentro de lo habitual";
     result.push(
-      `- Contra otras ${comparable.length} noches: ${verdict} (${low} % a ${high} %)`,
+      `- Contra otros ${comparable.length} eventos: ${verdict} (${low} % a ${high} %)`,
     );
   }
   const previous = past.find(
@@ -494,7 +494,7 @@ function comparisonLines(today: NightRecord["tickets"], past: PastNight[]) {
   if (previous) {
     const { entered, valid } = previous.record.tickets;
     result.push(
-      `- La anterior (${formatNightDate(previous.nightDate)}): ${formatNumber(entered)} de ${formatNumber(valid)} (${percentOf(entered, valid)} %)`,
+      `- El anterior (${formatNightDate(previous.nightDate)}): ${formatNumber(entered)} de ${formatNumber(valid)} (${percentOf(entered, valid)} %)`,
     );
   }
   return result;

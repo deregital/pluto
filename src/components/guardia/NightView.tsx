@@ -32,9 +32,9 @@ const pct = (value: number | null) =>
   value === null ? "—" : `${Math.round(value * 100)} %`;
 
 const VERDICT = {
-  better: "Viene mejor que otras noches",
-  usual: "Viene como otras noches",
-  slower: "Viene más lento que otras noches",
+  better: "Viene mejor que otros eventos",
+  usual: "Viene como otros eventos",
+  slower: "Viene más lento que otros eventos",
 } as const;
 
 function Tile({
@@ -174,7 +174,7 @@ export default function NightView({ night }: { night: NightDetail }) {
       ) : (
         <>
           <section
-            aria-label="Números de la noche"
+            aria-label="Números del evento"
             className="grid grid-cols-2 gap-3 md:grid-cols-4"
           >
             <Tile
@@ -270,7 +270,7 @@ export default function NightView({ night }: { night: NightDetail }) {
               </Section>
             )}
             {night.pace.some((series) => !series.today) && (
-              <Section id="ritmo" title="Contra otras noches, desde que abrió">
+              <Section id="ritmo" title="Contra otros eventos, desde que abrió">
                 <PaceChart series={night.pace} />
               </Section>
             )}
@@ -313,12 +313,12 @@ export default function NightView({ night }: { night: NightDetail }) {
       )}
 
       {night.history.length > 1 && (
-        <Section id="noches-anteriores" title="Noches anteriores">
+        <Section id="noches-anteriores" title="Eventos anteriores">
           <div className="-mx-4 overflow-x-auto px-4">
             <table className="w-full min-w-[40rem] text-left text-sm">
               <thead className="border-b text-muted-foreground">
                 <tr>
-                  <th className="py-2 pr-4 font-medium">Noche</th>
+                  <th className="py-2 pr-4 font-medium">Fecha</th>
                   <th className="py-2 pr-4 text-right font-medium">Entradas</th>
                   <th className="py-2 pr-4 text-right font-medium">
                     Ingresaron

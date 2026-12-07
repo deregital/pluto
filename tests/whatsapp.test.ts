@@ -255,8 +255,8 @@ describe("los textos de WhatsApp", () => {
         "- Entraron: 1.230 de 1.500 (82 %)",
         "- Último ingreso: 02:20",
         "- Mejor cuarto de hora: 1.230 desde las 22:00",
-        "- Contra otras 3 noches: por encima de lo habitual (70 % a 80 %)",
-        "- La anterior (vie 27/11): 1.100 de 1.400 (79 %)",
+        "- Contra otros 3 eventos: por encima de lo habitual (70 % a 80 %)",
+        "- El anterior (vie 27/11): 1.100 de 1.400 (79 %)",
         "https://pluto.test/guardia/noche/abc",
       ].join("\n"),
     );
