@@ -46,7 +46,8 @@ const { handlers, signIn, signOut, auth } = NextAuth({
   },
   session: {
     strategy: "jwt",
-    maxAge: 15 * 60, // 15 minutes
+    // Fija desde el login (nada la renueva): alcanza para una noche de guardia.
+    maxAge: 12 * 60 * 60, // 12 horas
   },
   pages: {
     signIn: "/login",
