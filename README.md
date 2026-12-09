@@ -170,5 +170,7 @@ instead of the Vercel projects.
 - Set a strong, random `CREDENTIALS_SIGNING_SECRET`.
 - Keep `PLUTO_ALLOWED_EMAILS` short: anyone on it can create and delete
   instances. Removing someone ends their session on their next request.
+- A login lasts 12 hours from sign-in (`session.maxAge` in
+  `src/server/auth.ts`), enough for a full guardia night.
 - The guardia database must never hold buyers' personal data or per-tenant
   notes in the repository: instances only return totals.
