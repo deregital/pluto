@@ -29,7 +29,7 @@ export default function Error({
           <CardTitle>Ocurrio un error :(</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-sm w-full text-red-500">
+          <p className="text-sm w-full text-destructive">
             {error.message || "Error desconocido"}
           </p>
         </CardContent>

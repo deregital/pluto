@@ -1,4 +1,5 @@
 import Navbar from "@/components/Navbar";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { TRPCReactProvider } from "@/server/trpc/client";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
@@ -29,7 +30,10 @@ export default function RootLayout({
 }>) {
   return (
     <TRPCReactProvider>
-      <html lang="es">
+      <html lang="es" suppressHydrationWarning>
+        <head>
+          <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        </head>
         <body
           className={`${geistSans.variable} ${geistMono.variable} antialiased`}
         >

@@ -18,7 +18,7 @@ function FeedIcon({ item }: { item: FeedItem }) {
   }
   if (item.severity === "warning") {
     return (
-      <TriangleAlert className="size-4 text-amber-600" aria-label="Atención" />
+      <TriangleAlert className="size-4 text-amber-600 dark:text-amber-400" aria-label="Atención" />
     );
   }
   return <Info className="size-4 text-muted-foreground" aria-hidden />;

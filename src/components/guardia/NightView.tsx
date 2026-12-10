@@ -158,7 +158,7 @@ export default function NightView({ night }: { night: NightDetail }) {
       </header>
 
       {night.warning && (
-        <p className="text-sm text-amber-700">{night.warning}</p>
+        <p className="text-sm text-amber-700 dark:text-amber-400">{night.warning}</p>
       )}
 
       {openAlerts.length > 0 && (
@@ -222,7 +222,7 @@ export default function NightView({ night }: { night: NightDetail }) {
             <p
               className={cn(
                 "-mt-2 text-sm text-muted-foreground first-letter:uppercase",
-                projection?.verdict === "slower" && "text-amber-700",
+                projection?.verdict === "slower" && "text-amber-700 dark:text-amber-400",
               )}
             >
               {projectionNotes.join(" · ")}.

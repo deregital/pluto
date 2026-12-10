@@ -22,7 +22,7 @@ export default function LastDeployments({
   if (!masterDeployment || !deployments) {
     return (
       <Button
-        className="text-black bg-gray-300 px-3 py-1 rounded-full text-sm font-medium transition-colors"
+        className="text-black bg-gray-300 dark:bg-gray-700 dark:text-gray-100 px-3 py-1 rounded-full text-sm font-medium transition-colors"
         disabled
       >
         NO DEPLOYS
@@ -49,12 +49,12 @@ export default function LastDeployments({
             "px-3 py-1 rounded-full text-sm font-medium transition-colors",
             masterDeployment.state === "ERROR" ||
               masterDeployment.state === "CANCELED"
-              ? "bg-red-100 text-red-800 hover:bg-red-200"
+              ? "bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-950 dark:text-red-200 dark:hover:bg-red-900"
               : masterDeployment.state === "QUEUED"
-              ? "bg-gray-200 text-gray-800 hover:bg-gray-300"
+              ? "bg-gray-200 text-gray-800 hover:bg-gray-300 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
               : masterDeployment.state === "READY"
-              ? "bg-green-100 text-green-800 hover:bg-green-200"
-              : "bg-yellow-100 text-yellow-800 hover:bg-yellow-200"
+              ? "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-950 dark:text-green-200 dark:hover:bg-green-900"
+              : "bg-yellow-100 text-yellow-800 hover:bg-yellow-200 dark:bg-yellow-950 dark:text-yellow-200 dark:hover:bg-yellow-900"
           )}
         >
           {masterDeployment.state ?? "UNKNOWN"}
@@ -69,7 +69,7 @@ export default function LastDeployments({
                 key={deployment.uid}
                 href={deployment.inspectorUrl ?? ""}
                 target="_blank"
-                className="block p-2 rounded hover:bg-gray-100 transition-colors"
+                className="block p-2 rounded hover:bg-accent transition-colors"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-2">
@@ -90,12 +90,12 @@ export default function LastDeployments({
                       {deployment.state}
                     </span>
                   </div>
-                  <div className="text-xs text-gray-500">
+                  <div className="text-xs text-muted-foreground">
                     {format(deployment.createdAt ?? "", "MM/dd HH:mm")}
                   </div>
                 </div>
                 {deployment.meta?.githubCommitRef && (
-                  <div className="text-xs text-gray-600 mt-1">
+                  <div className="text-xs text-muted-foreground mt-1">
                     Branch: {deployment.meta.githubCommitRef}
                   </div>
                 )}
