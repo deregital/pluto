@@ -62,7 +62,7 @@ export default async function ProjectCard({
           <CardTitle className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="min-w-0 break-words">
               {publicEnv.NEXT_PUBLIC_INSTANCE_NAME}{" "}
-              <span className=" text-slate-500">({project.name})</span>
+              <span className="text-muted-foreground">({project.name})</span>
             </span>
             {isTest && (
               <span className="rounded-sm bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">
@@ -82,7 +82,7 @@ export default async function ProjectCard({
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 px-0">
-          <p className="text-sm text-slate-500 dark:text-slate-400">
+          <p className="text-sm text-muted-foreground">
             Última actualización:{" "}
             {format(project.updatedAt ?? new Date(), "dd/MM/yyyy HH:mm:ss")}
           </p>

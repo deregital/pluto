@@ -142,7 +142,7 @@ export default function CreateProjectModal() {
 
               {/* Seed */}
               <FieldGroup>
-                <p className="text-sm text-gray-500">Usuario administrador</p>
+                <p className="text-sm text-muted-foreground">Usuario administrador</p>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <form.AppField
                     name="seed.name"

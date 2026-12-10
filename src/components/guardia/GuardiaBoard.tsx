@@ -223,7 +223,7 @@ export function ProjectionLine({
         <span
           className={cn(
             "text-muted-foreground",
-            projection.verdict === "slower" && "text-amber-700",
+            projection.verdict === "slower" && "text-amber-700 dark:text-amber-400",
           )}
         >
           {" "}
