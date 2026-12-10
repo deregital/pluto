@@ -1,7 +1,7 @@
 import { after, NextResponse } from "next/server";
 
 import { isCronAuthorized } from "@/server/security/cron";
-import { syncAgenda } from "@/server/services/guardia/agenda-sync";
+import { syncAgendaOnSchedule } from "@/server/services/guardia/agenda-sync";
 import { syncHistory } from "@/server/services/guardia/history";
 
 // Si aparece una instalación nueva, la lectura de su historial corre después
@@ -10,8 +10,10 @@ export const maxDuration = 300;
 
 /**
  * Vuelta de la agenda. La llama el schedule `guardia-agenda` (vercel.json)
- * con `Authorization: Bearer CRON_SECRET`; nadie más puede. Si aparece una
- * instalación nueva, después lee sus noches anteriores.
+ * cada 2 horas, con `Authorization: Bearer CRON_SECRET`; nadie más puede. No
+ * es más seguido porque cada lectura despierta la base de todas las
+ * instalaciones; para leerla en el momento está "Leer agenda" en el tablero.
+ * Si aparece una instalación nueva, después lee sus noches anteriores.
  */
 export async function GET(request: Request) {
   if (!isCronAuthorized(request)) {
@@ -19,7 +21,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const summary = await syncAgenda();
+    const summary = await syncAgendaOnSchedule();
     after(() =>
       syncHistory(new Date(), { onlyMissing: true }).catch((error) =>
         console.error("[guardia/agenda] History for new instances failed", {

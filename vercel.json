@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "schedules": {
     "guardia-agenda": {
-      "schedule": "*/5 * * * *",
+      "schedule": "7 */2 * * *",
       "path": "/api/guardia/agenda",
       "requestMethod": "GET"
     },

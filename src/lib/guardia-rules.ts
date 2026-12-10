@@ -363,8 +363,15 @@ export function evaluateInstance(instance: RuleInstance) {
   return { findings, evaluated: [key] };
 }
 
-/** La agenda corre cada 5 minutos: con esto sin leerse bien, algo anda mal. */
-export const STALE_AGENDA_MINUTES = 15;
+/**
+ * Cada cuánto corre sola la agenda (schedule `guardia-agenda` en vercel.json).
+ * Cada lectura despierta la base de todas las instalaciones: por eso no es más
+ * seguido. Para verla al día sin esperar está "Leer agenda" en el tablero.
+ */
+export const AGENDA_EVERY_MINUTES = 120;
+
+/** Dos lecturas seguidas sin salir bien, con margen: ahí algo anda mal. */
+export const STALE_AGENDA_MINUTES = 2 * AGENDA_EVERY_MINUTES + 30;
 
 /**
  * La agenda que no se actualiza: los eventos nuevos, los cambios de hora y los

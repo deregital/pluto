@@ -17,8 +17,10 @@ async function requireSession() {
 }
 
 /**
- * "Leer agenda ahora" del tablero: la misma vuelta que corre el schedule. Si
- * hay instalaciones sin historial, se lee después, sin hacer esperar.
+ * "Leer agenda" del tablero: la misma lectura que el schedule hace sola cada 2
+ * horas, para cuando hace falta verla al día (un evento recién creado, un
+ * cambio de hora). Si hay instalaciones sin historial, se lee después, sin
+ * hacer esperar.
  */
 export async function syncAgendaNow() {
   await requireSession();

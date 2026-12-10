@@ -83,8 +83,8 @@ export async function syncHistory(
     return { instancesOk: 0, instancesFailed: 0, nightsSaved: 0 };
   }
 
-  // La agenda la pide cada 5 minutos para las instalaciones sin historial: si
-  // la última vuelta falló, que no se repita la lectura entera cada vez.
+  // La agenda la pide en cada vuelta para las instalaciones sin historial: si
+  // la última lectura falló hace poco, que no se repita entera enseguida.
   if (options.onlyMissing && !options.force) {
     const [lastRun] = await db
       .select({ startedAt: syncRuns.startedAt })

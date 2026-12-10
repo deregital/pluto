@@ -158,6 +158,13 @@ Before deploying a change to `src/server/db/schema.ts`, apply its migration with
 database). The schedules in [`vercel.json`](vercel.json) (`guardia-agenda`,
 `guardia-vuelta`, `guardia-historial`) run only in production.
 
+`guardia-agenda` asks every instance for its events every 2 hours, not more
+often: each read wakes the database of every instance, and a database that is
+read every few minutes never goes to sleep. Use "Leer agenda" on the guardia
+board to read it on demand. If you change the schedule, change
+`AGENDA_EVERY_MINUTES` in `src/lib/guardia-rules.ts` with it: the "agenda
+vieja" alert is derived from it.
+
 To try the guardia locally against fake instances, set
 `PLUTO_CALENDAR_INSTANCE_URLS` to their base URLs: Pluto then uses those
 instead of the Vercel projects.
