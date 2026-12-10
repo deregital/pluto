@@ -11,11 +11,19 @@ import {
   getAllowedEmailEntries,
   isAllowedEmail,
 } from "@/server/security/allowed-users";
-import { evaluateAgenda } from "@/lib/guardia-rules";
+import {
+  AGENDA_EVERY_MINUTES,
+  evaluateAgenda,
+  STALE_AGENDA_MINUTES,
+} from "@/lib/guardia-rules";
 import { hasSuspiciousEnd, nightDayOf, nightEnd } from "@/lib/nights";
 import { rankCandidateDomains } from "@/server/services/guardia/instances";
 import { pickMainDomain } from "@/server/services/planeta-projects";
 import type { NightMetrics } from "@/server/services/guardia/instance-api";
+import {
+  syncAgendaOnSchedule,
+  type AgendaSyncSummary,
+} from "@/server/services/guardia/agenda-sync";
 import { historyRange } from "@/server/services/guardia/history";
 import {
   isAgendaFresh,
@@ -488,21 +496,101 @@ describe("evaluateAgenda", () => {
     assert.deepEqual(result.evaluated, ["agenda-vieja"]);
   });
 
-  it("avisa cuando la agenda no se lee bien hace 15 minutos", () => {
-    const [finding] = evaluateAgenda(minutesAgo(20), now, 0).findings;
+  it("no avisa entre una lectura y la siguiente, ni si una sola falló", () => {
+    for (const minutes of [AGENDA_EVERY_MINUTES + 5, 2 * AGENDA_EVERY_MINUTES + 5]) {
+      assert.deepEqual(evaluateAgenda(minutesAgo(minutes), now, 1).findings, []);
+    }
+  });
+
+  it("avisa cuando van dos lecturas seguidas sin salir bien", () => {
+    assert.equal(STALE_AGENDA_MINUTES, 270);
+    const [finding] = evaluateAgenda(minutesAgo(280), now, 0).findings;
     assert.equal(finding.rule, "agenda-vieja");
     assert.equal(finding.severity, "warning");
     assert.equal(finding.nightKey, null);
-    assert.match(finding.title, /hace 20 min/);
+    assert.match(finding.title, /hace 4 h 40 min/);
   });
 
   it("es crítico con una noche en curso", () => {
-    const [finding] = evaluateAgenda(minutesAgo(40), now, 2).findings;
+    const [finding] = evaluateAgenda(minutesAgo(300), now, 2).findings;
     assert.equal(finding.severity, "critical");
   });
 
   it("avisa si nunca se leyó bien", () => {
     const [finding] = evaluateAgenda(null, now, 0).findings;
     assert.match(finding.title, /todavía no se leyó/);
+  });
+});
+
+describe("syncAgendaOnSchedule", () => {
+  const summary = (failures: number, skipped = false): AgendaSyncSummary => ({
+    runId: skipped ? null : 1,
+    skipped,
+    instancesOk: 3,
+    instancesFailed: 0,
+    eventsSeen: 10,
+    failures: Array.from({ length: failures }, (_, index) => ({
+      instanceId: "prj_1",
+      name: `Productora ${index}`,
+      error: "La productora no respondió.",
+    })),
+  });
+
+  /** Corre el schedule con lecturas de mentira y cuenta lecturas y esperas. */
+  async function run(results: (AgendaSyncSummary | Error)[]) {
+    let reads = 0;
+    const waits: number[] = [];
+    const outcome = await syncAgendaOnSchedule({
+      sync: async () => {
+        const result = results[Math.min(reads, results.length - 1)];
+        reads += 1;
+        if (result instanceof Error) throw result;
+        return result;
+      },
+      wait: async (ms) => {
+        waits.push(ms);
+      },
+    }).then(
+      (value) => ({ value, error: null }),
+      (error: unknown) => ({ value: null, error }),
+    );
+    return { ...outcome, reads, waits };
+  }
+
+  it("si salió bien, lee una sola vez", async () => {
+    const result = await run([summary(0)]);
+    assert.equal(result.reads, 1);
+    assert.deepEqual(result.waits, []);
+    assert.equal(result.value?.failures.length, 0);
+  });
+
+  it("si una productora no respondió, relee y se queda con la que salió bien", async () => {
+    const result = await run([summary(2), summary(0)]);
+    assert.equal(result.reads, 2);
+    assert.equal(result.waits.length, 1);
+    assert.equal(result.value?.failures.length, 0);
+  });
+
+  it("si sigue fallando, relee dos veces y devuelve la última con sus fallas", async () => {
+    const result = await run([summary(2), summary(2), summary(1)]);
+    assert.equal(result.reads, 3);
+    assert.equal(result.waits.length, 2);
+    assert.equal(result.value?.failures.length, 1);
+  });
+
+  it("si la lectura tira, relee; si tira siempre, tira", async () => {
+    const recovered = await run([new Error("Vercel"), summary(0)]);
+    assert.equal(recovered.reads, 2);
+    assert.equal(recovered.value?.failures.length, 0);
+
+    const broken = await run([new Error("Vercel")]);
+    assert.equal(broken.reads, 3);
+    assert.match(String(broken.error), /Vercel/);
+  });
+
+  it("si ya había otra lectura corriendo, no insiste", async () => {
+    const result = await run([summary(0, true)]);
+    assert.equal(result.reads, 1);
+    assert.equal(result.value?.skipped, true);
   });
 });

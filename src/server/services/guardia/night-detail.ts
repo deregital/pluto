@@ -269,7 +269,7 @@ export async function getNightDetail(
   const closedInStore = Boolean(stored?.closedAt);
 
   // Los eventos de esa noche que la agenda de Pluto ya tiene (la vuelta de la
-  // agenda los trae cada 5 minutos alrededor de hoy, y el historial los de
+  // agenda los trae cada 2 horas alrededor de hoy, y el historial los de
   // las noches anteriores).
   const saved = (
     await db

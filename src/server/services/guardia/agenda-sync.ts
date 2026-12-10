@@ -375,6 +375,43 @@ export async function syncAgenda(now = new Date()): Promise<AgendaSyncSummary> {
   }
 }
 
+/** Cuántas veces relee el schedule si algo falló, y cuánto espera antes. */
+const SCHEDULE_REREADS = 2;
+const REREAD_AFTER_MS = 15_000;
+
+/**
+ * La lectura del schedule, cada 2 horas (`AGENDA_EVERY_MINUTES`). Entre una y
+ * otra las bases de las instalaciones se duermen, y la primera lectura las
+ * encuentra frías: una productora puede no llegar a responder a tiempo. Como
+ * la próxima vuelta está lejos, si algo falló relee enseguida, con las bases
+ * ya despiertas. Si después de eso sigue fallando, queda como falla.
+ */
+export async function syncAgendaOnSchedule(
+  options: {
+    sync?: (now: Date) => Promise<AgendaSyncSummary>;
+    wait?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<AgendaSyncSummary> {
+  const sync = options.sync ?? syncAgenda;
+  const wait =
+    options.wait ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  for (let reread = 0; ; reread += 1) {
+    const last = reread >= SCHEDULE_REREADS;
+    try {
+      const summary = await sync(new Date());
+      if (last || summary.skipped || summary.failures.length === 0) {
+        return summary;
+      }
+    } catch (error) {
+      if (last) throw error;
+      console.error("[guardia/agenda] Sync failed, reading again", { error });
+    }
+    await wait(REREAD_AFTER_MS);
+  }
+}
+
 async function readAllAgendas(now: Date) {
   const db = getDb();
   const window = agendaWindow(now);
