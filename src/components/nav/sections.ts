@@ -18,14 +18,14 @@ export const SECTIONS: Section[] = [
     href: "/guardia",
     label: "Guardia",
     title: "Guardia virtual",
-    description: "Las noches de hoy, en vivo.",
+    description: "Los eventos de hoy, en vivo.",
     icon: Radar,
   },
   {
     href: "/calendario",
     label: "Calendario",
     title: "Calendario de eventos",
-    description: "Todas las noches de todas las productoras.",
+    description: "Todos los eventos de todas las productoras.",
     icon: CalendarDays,
   },
   {

@@ -193,11 +193,11 @@ export const guardiaAlerts = pgTable(
 
 /**
  * Lo que la guardia mandó (o intentó mandar) por WhatsApp a Hermes, y las
- * guardias que abrió allá. Con esto el ritmo (un resumen cada 10 minutos, un
- * "sigue" cada 15), el "resuelto" y la guardia de cada noche sobreviven entre
- * vueltas, y el id de Hermes queda para que un diagnóstico después pueda
- * responder citando la alerta. Sólo totales y estados, nunca datos de
- * compradores.
+ * guardias que abrió allá. Con esto el ritmo (los resúmenes, un "sigue" cada
+ * 15 minutos), el "resuelto", qué entradas usadas dos veces ya se avisaron y
+ * la guardia de cada noche sobreviven entre vueltas, y el id de Hermes queda
+ * para que un diagnóstico después pueda responder citando la alerta. Sólo
+ * totales y estados, nunca datos de compradores.
  */
 export const whatsappMessages = pgTable(
   "whatsapp_messages",
@@ -214,6 +214,7 @@ export const whatsappMessages = pgTable(
         "alerta",
         "sigue",
         "resuelto",
+        "escaneo-doble",
         "cierre",
         "guardia",
         "fin-guardia",

@@ -42,7 +42,7 @@ export default async function GuardiaPage({
         fallback={
           <div className="flex flex-col gap-6">
             <div className="-mt-4">
-              <LoadingLabel text="Leyendo las métricas de las noches…" />
+              <LoadingLabel text="Leyendo las métricas de los eventos…" />
             </div>
             <TilesSkeleton />
           </div>

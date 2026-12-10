@@ -21,7 +21,7 @@ const SENT_LOOKBACK_HOURS = 36;
 /** Un "resuelto" de una alerta más vieja que esto ya no se manda. */
 const RESOLVED_LOOKBACK_MINUTES = 60;
 /** Los hechos de las noches que disparan un envío. */
-const NOTICE_RULES = ["abre-pronto", "abrio-la-puerta"];
+const NOTICE_RULES = ["abre-pronto", "abrio-la-puerta", "escaneo-doble"];
 
 export async function loadWhatsappState(input: {
   destino: Destino;

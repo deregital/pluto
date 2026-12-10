@@ -1,7 +1,8 @@
 /**
  * La guardia por WhatsApp contra una base de verdad y un Hermes de mentira:
  * una noche entera, vuelta por vuelta (antes de abrir, la puerta, una alerta
- * con su "sigue" y su "resuelto", un reintento, el cierre), y que nada de eso
+ * con su "sigue" y su "resuelto", entradas usadas dos veces, un reintento, el
+ * cierre), y que nada de eso
  * frene la vuelta. Crea su propia base dentro del Postgres de pruebas (así no
  * se pisa con las otras pruebas de base) y la borra al terminar:
  *
@@ -160,12 +161,13 @@ describe("WhatsApp en la base", { skip: !testUrl }, () => {
     title: string;
     detail?: string | null;
     at: Date;
+    key?: string;
   }) {
     const [row] = await db
       .getDb()
       .insert(schema.guardiaAlerts)
       .values({
-        key: `${values.rule}|${values.nightKey ?? values.instanceId}`,
+        key: values.key ?? `${values.rule}|${values.nightKey ?? values.instanceId}`,
         kind: values.kind,
         rule: values.rule,
         severity: values.severity,
@@ -270,7 +272,7 @@ describe("WhatsApp en la base", { skip: !testUrl }, () => {
     });
     await round(T1);
     const calls = hermes.drain();
-    assert.deepEqual(calls[0], { type: "open", nombre: "Productora vie 4/12", silencio: 15 });
+    assert.deepEqual(calls[0], { type: "open", nombre: "Productora vie 4/12", silencio: 40 });
     const [summary] = messages(calls);
     assert.equal(summary.body.guardia_id, "g_2");
     assert.equal(summary.body.titulo, "Productora · 23:40");
@@ -363,6 +365,40 @@ describe("WhatsApp en la base", { skip: !testUrl }, () => {
     assert.equal(row?.attempts, 2);
   });
 
+  it("tres entradas usadas dos veces en la misma vuelta: un mensaje, con la guardia", async () => {
+    const ids: number[] = [];
+    for (const uuid of ["u1", "u2", "u3"]) {
+      ids.push(
+        await insertAlert({
+          kind: "notice",
+          rule: "escaneo-doble",
+          severity: "warning",
+          nightKey: NIGHT_KEY,
+          key: `escaneo-doble|${NIGHT_KEY}|${uuid}`,
+          title: "Una entrada se usó dos veces en Productora",
+          detail: "Dos celulares la aceptaron sin conexión; lo avisó el …ab12 a las 00:08.",
+          at: after1(29),
+        }),
+      );
+    }
+    await round(after1(29));
+    const [double] = messages(hermes.drain());
+    assert.equal(double.body.titulo, "3 entradas se usaron dos veces en Productora");
+    assert.equal(double.body.nivel, "alerta");
+    assert.equal(double.body.guardia_id, "g_2");
+    assert.doesNotMatch(double.body.texto, /ab12/);
+    const row = (await sentRows()).find((item) => item.kind === "escaneo-doble");
+    assert.equal(row?.status, "sent");
+    assert.equal(row?.alertId, ids[0]);
+
+    // Una vez cada una: en la vuelta siguiente, nada de eso.
+    await round(after1(30));
+    assert.equal(
+      messages(hermes.drain()).filter((call) => call.body.titulo.includes("dos veces")).length,
+      0,
+    );
+  });
+
   it("si Hermes tira o se cuelga, la vuelta sigue y el envío queda para la próxima", async () => {
     await insertAlert({
       kind: "alert",
@@ -435,7 +471,7 @@ describe("WhatsApp en la base", { skip: !testUrl }, () => {
     const [closing] = messages(calls);
     assert.equal(closing.body.titulo, "Cerró Productora vie 4/12");
     assert.match(closing.body.texto, /- Entraron: 1\.230 de 1\.500 \(82 %\)/);
-    assert.match(closing.body.texto, /- La anterior \(vie 27\/11\): 1\.100 de 1\.400 \(79 %\)/);
+    assert.match(closing.body.texto, /- El anterior \(vie 27\/11\): 1\.100 de 1\.400 \(79 %\)/);
     assert.equal(closing.body.guardia_id, "g_2");
     assert.deepEqual(calls[1], { type: "end", id: "g_2" });
 
@@ -451,7 +487,17 @@ describe("WhatsApp en la base", { skip: !testUrl }, () => {
     assert.ok(rows.filter((row) => row.status === "sent").every((row) => row.hermesId));
     assert.deepEqual(
       [...new Set(rows.map((row) => row.kind))].sort(),
-      ["alerta", "cierre", "fin-guardia", "guardia", "pre-apertura", "resuelto", "resumen", "sigue"],
+      [
+        "alerta",
+        "cierre",
+        "escaneo-doble",
+        "fin-guardia",
+        "guardia",
+        "pre-apertura",
+        "resuelto",
+        "resumen",
+        "sigue",
+      ],
     );
     const [{ count }] = await db
       .getDb()

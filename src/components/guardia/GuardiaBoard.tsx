@@ -27,7 +27,7 @@ const n = (value: number) => numberFormat.format(value);
 const SECTIONS: { state: NightState; title: string }[] = [
   { state: "live", title: "En curso" },
   { state: "upcoming", title: "Más tarde" },
-  { state: "ended", title: "Terminadas" },
+  { state: "ended", title: "Terminados" },
 ];
 
 export default function GuardiaBoard({ board }: { board: TonightBoard }) {
@@ -65,7 +65,7 @@ export default function GuardiaBoard({ board }: { board: TonightBoard }) {
       )}
 
       <section
-        aria-label="Totales de las noches en curso"
+        aria-label="Totales de los eventos en curso"
         className="grid grid-cols-2 gap-3 md:grid-cols-4"
       >
         <Stat label="En curso" value={totals.live} />
@@ -97,7 +97,7 @@ export default function GuardiaBoard({ board }: { board: TonightBoard }) {
           {board.nights.length === 0 ? (
             <p className="rounded-md border bg-card p-6 text-sm text-muted-foreground">
               {board.agenda.lastRunLabel
-                ? "No hay noches en las próximas 18 horas."
+                ? "No hay eventos en las próximas 18 horas."
                 : "Todavía no se leyó la agenda."}
             </p>
           ) : (

@@ -413,7 +413,7 @@ export async function getNightDetail(
         ),
       ),
     record
-      ? paceSeries(key, "Esta noche", record, true, minutesOpen)
+      ? paceSeries(key, "Este evento", record, true, minutesOpen)
       : null,
   ].filter((series): series is PaceSeries => series !== null);
 

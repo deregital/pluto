@@ -52,7 +52,7 @@ export function GuardiaSkeleton() {
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 pb-10 pt-24">
       <div className="flex flex-col gap-1">
         <h1 className="text-3xl font-semibold tracking-tight">Guardia</h1>
-        <LoadingLabel text="Leyendo las métricas de las noches…" />
+        <LoadingLabel text="Leyendo las métricas de los eventos…" />
       </div>
       <TilesSkeleton />
       <div className="grid gap-3 xl:grid-cols-2">

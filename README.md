@@ -44,10 +44,13 @@ redeploys.
 - 💬 **Guardia on WhatsApp** — at the end of each control round, only what
   needs attention goes to the team's WhatsApp group through Hermes v2 (never to
   the clients): a "ready or what's missing" 90 minutes before opening, a fixed
-  summary every 10 minutes while the door is open, each alert when it opens
-  (then "sigue" every 15 minutes at most and "resuelto" when it closes) and the
-  closing summary with the link to the night. One Hermes guardia per night, so
-  the group hears "Sin novedades" if Pluto goes quiet. Small nights (under 100
+  summary paced by the door while it is open (every 10 minutes with 5 or more
+  entries in the last 20, every 30 when it is slow, none after an hour with
+  fewer than 5), each alert when it opens (then "sigue" every 15 minutes at
+  most and "resuelto" when it closes), tickets used twice right away (one
+  message per round, only the count) and the closing summary with the link to
+  the night. One Hermes guardia per night, so the group hears "Sin novedades"
+  if Pluto goes quiet for 40 minutes. Small nights (under 100
   tickets) and test instances send nothing. Off unless `GUARDIA_WHATSAPP` says
   so; `GET /api/guardia/whatsapp/prueba` (with `CRON_SECRET`) sends a test
   message. What was sent is kept in `whatsapp_messages`.

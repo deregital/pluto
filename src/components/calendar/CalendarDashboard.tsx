@@ -157,7 +157,7 @@ export default function CalendarDashboard({
   return (
     <div className="flex flex-col gap-5">
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Total label="Noches" value={n(totals.nights)} />
+        <Total label="Fechas" value={n(totals.nights)} />
         <Total label="Entradas" value={n(totals.valid)} />
         <Total label="Ingresaron" value={n(totals.entered)} />
         <Total
@@ -222,13 +222,13 @@ export default function CalendarDashboard({
 
       {filtered.length === 0 ? (
         <p className="rounded-md border border-dashed p-10 text-center text-sm text-muted-foreground">
-          No hay noches en este período.
+          No hay eventos en este período.
         </p>
       ) : (
         <>
           {/* En el celular, sólo los días con noches, uno abajo del otro. */}
           <section
-            aria-label="Noches por día"
+            aria-label="Eventos por día"
             className="flex flex-col gap-4 md:hidden"
           >
             {daysWithNights.map(({ day, key }) => (
@@ -303,7 +303,7 @@ export default function CalendarDashboard({
             <table className="w-full min-w-[36rem] text-left text-sm">
               <thead className="border-b text-muted-foreground">
                 <tr>
-                  <th className="py-2 pr-4 font-medium">Noche</th>
+                  <th className="py-2 pr-4 font-medium">Fecha</th>
                   <th className="py-2 pr-4 font-medium">Productora</th>
                   <th className="py-2 pr-4 font-medium">Lugar</th>
                   <th className="py-2 pr-4 text-right font-medium">Entradas</th>

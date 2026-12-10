@@ -98,7 +98,7 @@ export default function PaceChart({ series }: { series: Series[] }) {
         width={width}
         height={HEIGHT}
         role="img"
-        aria-label="Porcentaje de las entradas adentro según los minutos desde que abrió la puerta, esta noche y las anteriores"
+        aria-label="Porcentaje de las entradas adentro según los minutos desde que abrió la puerta, este evento y los anteriores"
         onPointerMove={onPointer}
         onPointerLeave={() => setHover(null)}
         className="block touch-pan-y"
@@ -185,7 +185,7 @@ export default function PaceChart({ series }: { series: Series[] }) {
             className="h-0.5 w-4 rounded-full"
             style={{ backgroundColor: "var(--viz-series)" }}
           />
-          Esta noche
+          Este evento
         </li>
         {others.length > 0 && (
           <li className="flex items-center gap-1.5">
@@ -195,8 +195,8 @@ export default function PaceChart({ series }: { series: Series[] }) {
               style={{ backgroundColor: "var(--viz-reference)" }}
             />
             {others.length === 1
-              ? "La noche anterior"
-              : `Las ${others.length} noches anteriores`}
+              ? "El evento anterior"
+              : `Los ${others.length} eventos anteriores`}
           </li>
         )}
       </ul>
@@ -207,13 +207,13 @@ export default function PaceChart({ series }: { series: Series[] }) {
           </p>
           {todayAt !== null && (
             <p>
-              Esta noche:{" "}
+              Este evento:{" "}
               <span className="tabular-nums">{Math.round(todayAt * 100)} %</span>
             </p>
           )}
           {othersValue !== null && (
             <p>
-              Otras noches:{" "}
+              Otros eventos:{" "}
               <span className="tabular-nums">
                 {Math.round(othersValue * 100)} %
               </span>

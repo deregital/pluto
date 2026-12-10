@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { NightRecord } from "@/lib/night-record";
+import { type CurvePoint, entriesInLast, type NightRecord } from "@/lib/night-record";
 import {
   createHermesClient,
   idempotencyKeyFor,
@@ -21,7 +21,11 @@ import {
   type AlertRow,
   alertMessage,
   closingMessage,
+  DOUBLE_SCAN_FRESH_MINUTES,
+  doorPace,
+  doubleScanMessage,
   fitTitle,
+  GUARDIA_SILENCE_MINUTES,
   guardiaHours,
   MAX_ATTEMPTS,
   type PlanInput,
@@ -29,6 +33,8 @@ import {
   preOpenMessage,
   resolvedMessage,
   type SentRow,
+  SLOW_SUMMARY_EVERY_MINUTES,
+  summaryEveryMinutes,
   summaryMessage,
   type WhatsappNight,
 } from "@/server/services/guardia/whatsapp-plan";
@@ -249,8 +255,8 @@ describe("los textos de WhatsApp", () => {
         "- Entraron: 1.230 de 1.500 (82 %)",
         "- Último ingreso: 02:20",
         "- Mejor cuarto de hora: 1.230 desde las 22:00",
-        "- Contra otras 3 noches: por encima de lo habitual (70 % a 80 %)",
-        "- La anterior (vie 27/11): 1.100 de 1.400 (79 %)",
+        "- Contra otros 3 eventos: por encima de lo habitual (70 % a 80 %)",
+        "- El anterior (vie 27/11): 1.100 de 1.400 (79 %)",
         "https://pluto.test/guardia/noche/abc",
       ].join("\n"),
     );
@@ -275,7 +281,7 @@ describe("el ritmo de los envíos", () => {
     const result = plan({ alerts: [doorOpened()] });
     assert.equal(result.opens.length, 1);
     assert.equal(result.opens[0].sendKey, `guardia|guardia|${NIGHT_KEY}`);
-    assert.equal(result.opens[0].silencioMin, 15);
+    assert.equal(result.opens[0].silencioMin, 40);
     assert.deepEqual(result.messages.map((m) => m.kind), ["resumen"]);
   });
 
@@ -550,6 +556,286 @@ describe("el ritmo de los envíos", () => {
     const result = plan({ destino: "guardia-test", alerts: [doorOpened()], sent: [sentToTest] });
     assert.equal(result.opens.length, 0);
     assert.match(result.messages[0].sendKey, /^guardia-test\|resumen\|/);
+  });
+});
+
+/** Un resumen de la noche con esta curva de ingresos. */
+function curveRecord(curve: CurvePoint[], valid = 1500): NightRecord {
+  const entered = curve.reduce((total, point) => total + point.entries, 0);
+  return {
+    ...record(valid, entered, curve.at(-1)?.minute ?? null),
+    entriesPerMinute: curve,
+  };
+}
+
+/** Ingresos en estos minutos (relativos a NOW), uno por minuto de la lista. */
+const entriesAt = (...minutes: number[]): CurvePoint[] =>
+  minutes.map((minute) => ({ minute: at(minute).toISOString(), entries: 1 }));
+
+/** Las métricas de la vuelta, sacadas de la curva como lo hace el tablero. */
+function nightWithCurve(curve: CurvePoint[], now = NOW, over: Partial<WhatsappNight> = {}) {
+  const last10 = entriesInLast(curve, now, 10);
+  return night({
+    metrics: {
+      ...night().metrics!,
+      last10Minutes: last10,
+      previous10Minutes: entriesInLast(curve, now, 20) - last10,
+    },
+    ...over,
+  });
+}
+
+const summaryRow = (minutes: number) =>
+  sentRow({
+    sendKey: `guardia|resumen|${NIGHT_KEY}|${minutes}`,
+    kind: "resumen",
+    createdAt: at(minutes),
+  });
+
+describe("el ritmo de los resúmenes según la puerta", () => {
+  it("movida, lenta, quieta o sin dato", () => {
+    const stored = (curve: CurvePoint[]) => ({ record: curveRecord(curve) });
+    // 5 en los últimos 20 minutos: movida.
+    const busy = entriesAt(-18, -15, -9, -4, -1);
+    assert.equal(doorPace(nightWithCurve(busy), stored(busy), NOW), "busy");
+    // 2 en 20 minutos, pero 6 en la hora: lenta.
+    const slow = entriesAt(-55, -45, -38, -30, -15, -3);
+    assert.equal(doorPace(nightWithCurve(slow), stored(slow), NOW), "slow");
+    // 4 en la última hora: quieta.
+    const quiet = entriesAt(-200, -100, -58, -40, -25, -12);
+    assert.equal(doorPace(nightWithCurve(quiet), stored(quiet), NOW), "quiet");
+    // Sin la curva guardada no se sabe la hora: lenta, nunca quieta.
+    assert.equal(doorPace(nightWithCurve(quiet), undefined, NOW), "slow");
+    // Sin métricas en esta vuelta.
+    assert.equal(doorPace(night({ metrics: null }), stored(busy), NOW), "unknown");
+  });
+
+  it("cada 10 minutos movida (o sin dato), cada 30 lenta y ninguno quieta", () => {
+    assert.equal(summaryEveryMinutes("busy"), 10);
+    assert.equal(summaryEveryMinutes("unknown"), 10);
+    assert.equal(summaryEveryMinutes("slow"), 30);
+    assert.equal(summaryEveryMinutes("quiet"), null);
+  });
+
+  it("la guardia de Hermes aguanta callada más que el resumen lento", () => {
+    // Si no, el grupo recibiría "Sin novedades" entre resumen y resumen.
+    assert.ok(GUARDIA_SILENCE_MINUTES >= SLOW_SUMMARY_EVERY_MINUTES + 5);
+  });
+
+  it("con la puerta lenta, un resumen cada 30 minutos", () => {
+    const slow = entriesAt(-55, -45, -38, -30, -15, -3);
+    const input = {
+      nights: [nightWithCurve(slow)],
+      stored: new Map([[NIGHT_KEY, { record: curveRecord(slow) }]]),
+      alerts: [doorOpened(-120)],
+    };
+    assert.equal(plan({ ...input, sent: [summaryRow(-12)] }).messages.length, 0);
+    assert.equal(plan({ ...input, sent: [summaryRow(-25)] }).messages.length, 0);
+    assert.deepEqual(
+      plan({ ...input, sent: [summaryRow(-30)] }).messages.map((m) => m.kind),
+      ["resumen"],
+    );
+  });
+
+  it("con la puerta quieta, ningún resumen hasta que se vuelva a mover", () => {
+    const quiet = entriesAt(-200, -100, -58, -40, -25);
+    const quietInput = {
+      nights: [nightWithCurve(quiet)],
+      stored: new Map([[NIGHT_KEY, { record: curveRecord(quiet) }]]),
+      alerts: [doorOpened(-240)],
+    };
+    assert.equal(plan({ ...quietInput, sent: [summaryRow(-45)] }).messages.length, 0);
+    assert.equal(plan({ ...quietInput, sent: [summaryRow(-180)] }).messages.length, 0);
+
+    // Vuelve a entrar gente (5 en la hora): sale enseguida, al ritmo lento.
+    const moving = [...quiet, ...entriesAt(-6, -2)];
+    const result = plan({
+      ...quietInput,
+      nights: [nightWithCurve(moving)],
+      stored: new Map([[NIGHT_KEY, { record: curveRecord(moving) }]]),
+      sent: [summaryRow(-180)],
+    });
+    assert.deepEqual(result.messages.map((m) => m.kind), ["resumen"]);
+  });
+
+  it("el primer resumen sale al abrir la puerta aunque esté quieta", () => {
+    const trickle = entriesAt(-50, -30, -20);
+    const result = plan({
+      nights: [nightWithCurve(trickle)],
+      stored: new Map([[NIGHT_KEY, { record: curveRecord(trickle) }]]),
+      alerts: [doorOpened(0)],
+    });
+    assert.deepEqual(result.messages.map((m) => m.kind), ["resumen"]);
+  });
+
+  it("las alertas y el cierre no esperan al ritmo de la puerta", () => {
+    const quiet = entriesAt(-200, -100);
+    const input = {
+      stored: new Map([[NIGHT_KEY, { record: curveRecord(quiet) }]]),
+      sent: [summaryRow(-45)],
+    };
+    const withAlert = plan({ ...input, nights: [nightWithCurve(quiet)], alerts: [doorOpened(-240), alertRow()] });
+    assert.deepEqual(withAlert.messages.map((m) => m.kind), ["alerta"]);
+    const closed = plan({
+      ...input,
+      nights: [nightWithCurve(quiet, NOW, { closed: true, state: "ended" })],
+      alerts: [doorOpened(-240)],
+    });
+    assert.deepEqual(closed.messages.map((m) => m.kind), ["cierre"]);
+  });
+
+  it("una noche larga y floja: vuelta por vuelta, muchos menos resúmenes", () => {
+    // Abre a las 23:00 con goteo (uno cada 6 min), 2 horas movidas desde las
+    // 00:00, una hora lenta (uno cada 8 min) y después 3 horas quieta.
+    const curve: CurvePoint[] = [];
+    for (let minute = 0; minute < 60; minute += 6) curve.push({ minute: at(minute).toISOString(), entries: 1 });
+    for (let minute = 60; minute < 180; minute++) curve.push({ minute: at(minute).toISOString(), entries: 3 });
+    for (let minute = 184; minute < 240; minute += 8) curve.push({ minute: at(minute).toISOString(), entries: 1 });
+    const closeAt = 420;
+
+    const sent: SentRow[] = [];
+    const summaries: number[] = [];
+    for (let minute = 0; minute < closeAt; minute += 2) {
+      const now = at(minute);
+      const seen = curve.filter((point) => new Date(point.minute) <= now);
+      const result = planWhatsapp({
+        now,
+        destino: "guardia",
+        publicUrl: null,
+        nights: [nightWithCurve(seen, now)],
+        testInstanceIds: new Set(),
+        stored: new Map([[NIGHT_KEY, { record: curveRecord(seen) }]]),
+        history: new Map(),
+        alerts: [doorOpened(0)],
+        sent,
+      });
+      for (const message of result.messages) {
+        sent.push(sentRow({ sendKey: message.sendKey, kind: message.kind, createdAt: now }));
+        if (message.kind === "resumen") summaries.push(minute);
+      }
+    }
+    const gaps = summaries.slice(1).map((minute, index) => minute - summaries[index]);
+
+    assert.equal(summaries[0], 0);
+    // Movida: cada 10 minutos, como siempre.
+    const busy = summaries.filter((minute) => minute >= 70 && minute <= 180);
+    assert.ok(busy.length >= 11);
+    assert.ok(busy.slice(1).every((minute, index) => minute - busy[index] === 10));
+    // Lenta (antes y después de lo movido): 30 minutos como mínimo.
+    assert.ok(gaps.every((gap) => gap >= 10));
+    assert.ok(summaries.filter((minute) => minute < 60).every((minute) => minute === 0 || minute >= 30));
+    // Quieta: una hora después del último ingreso, ni uno más.
+    assert.ok(summaries.every((minute) => minute < 232 + 60));
+    // Antes salían 42; ahora, menos de la mitad.
+    assert.ok(summaries.length < 21, `salieron ${summaries.length}`);
+  });
+});
+
+const doubleScan = (minutes = -1, over: Partial<AlertRow> = {}) =>
+  alertRow({
+    kind: "notice",
+    rule: "escaneo-doble",
+    severity: "warning",
+    title: "Una entrada se usó dos veces en Productora",
+    detail: "Dos celulares la aceptaron sin conexión; lo avisó el …ab12 a las 22:59.",
+    firstSeenAt: at(minutes),
+    ...over,
+  });
+
+describe("las entradas usadas dos veces", () => {
+  it("una: sale al momento, a la noche, antes que el resumen", () => {
+    const notice = doubleScan(0);
+    const result = plan({ alerts: [doorOpened(), notice] });
+    assert.deepEqual(result.messages.map((m) => m.kind), ["escaneo-doble", "resumen"]);
+    const [message] = result.messages;
+    assert.equal(message.nightKey, NIGHT_KEY);
+    assert.equal(message.alertId, notice.id);
+    assert.equal(message.nivel, "alerta");
+    assert.equal(message.titulo, "Una entrada se usó dos veces en Productora");
+    assert.equal(
+      message.texto,
+      "Dos celulares la aceptaron sin conexión.\nhttps://pluto.test/guardia/noche/abc",
+    );
+    assert.equal(message.sendKey, `guardia|escaneo-doble|${NIGHT_KEY}|2026-12-05T02:00`);
+  });
+
+  it("varias en la misma vuelta: un solo mensaje con la cuenta", () => {
+    const notices = [doubleScan(0), doubleScan(0), doubleScan(-1)];
+    const result = plan({ alerts: notices });
+    assert.equal(result.messages.length, 1);
+    const [message] = result.messages;
+    assert.equal(message.titulo, "3 entradas se usaron dos veces en Productora");
+    assert.match(message.texto, /^3 entradas se usaron dos veces en los últimos minutos/);
+    // La más vieja queda como la del envío.
+    assert.equal(message.alertId, notices[2].id);
+  });
+
+  it("nunca datos de nadie: ni el detalle del aviso", () => {
+    const body = doubleScanMessage(night(), [doubleScan(0), doubleScan(0)], null);
+    assert.doesNotMatch(body.texto, /ab12|22:59/);
+    assert.doesNotMatch(body.titulo, /ab12|22:59/);
+  });
+
+  it("una vez cada una: lo avisado no vuelve, lo nuevo sale solo", () => {
+    const first = doubleScan(-6);
+    const sentBefore = sentRow({
+      sendKey: `guardia|escaneo-doble|${NIGHT_KEY}|a`,
+      kind: "escaneo-doble",
+      alertId: first.id,
+      nivel: "alerta",
+      createdAt: at(-6),
+    });
+    assert.equal(plan({ alerts: [first], sent: [sentBefore] }).messages.length, 0);
+
+    const later = doubleScan(0);
+    const result = plan({ alerts: [first, later], sent: [sentBefore] });
+    assert.equal(result.messages.length, 1);
+    assert.equal(result.messages[0].alertId, later.id);
+    assert.equal(result.messages[0].titulo, "Una entrada se usó dos veces en Productora");
+  });
+
+  it("si Hermes falló, se reintenta igual; si no tiene arreglo, no", () => {
+    const notice = doubleScan(-2);
+    const failed = sentRow({
+      sendKey: `guardia|escaneo-doble|${NIGHT_KEY}|a`,
+      kind: "escaneo-doble",
+      alertId: notice.id,
+      nivel: "alerta",
+      titulo: "3 entradas se usaron dos veces en Productora",
+      texto: "el texto de antes",
+      guardiaId: "g_1",
+      status: "failed",
+      error: "limite",
+      createdAt: at(-2),
+    });
+    const [retry] = plan({ alerts: [notice], sent: [failed] }).messages;
+    assert.equal(retry.sendKey, failed.sendKey);
+    assert.equal(retry.texto, "el texto de antes");
+    assert.deepEqual(retry.retry, { id: failed.id, guardiaId: "g_1" });
+    assert.equal(
+      plan({ alerts: [notice], sent: [{ ...failed, error: "cuerpo_invalido" }] }).messages.length,
+      0,
+    );
+  });
+
+  it("las viejas no salen (la llave prendida a mitad de la noche)", () => {
+    const old = doubleScan(-(DOUBLE_SCAN_FRESH_MINUTES + 1));
+    assert.equal(plan({ alerts: [old] }).messages.length, 0);
+    // Ni una anotada después de esta vuelta: sale en la suya.
+    assert.equal(plan({ alerts: [doubleScan(2)] }).messages.length, 0);
+    const result = plan({ alerts: [old, doubleScan(0)] });
+    assert.equal(result.messages[0].titulo, "Una entrada se usó dos veces en Productora");
+  });
+
+  it("las noches chicas, las de prueba y las cerradas no las mandan", () => {
+    const alerts = [doubleScan(0)];
+    const small = night({ metrics: { ...night().metrics!, valid: 80 } });
+    assert.equal(plan({ nights: [small], alerts }).messages.length, 0);
+    assert.equal(plan({ nights: [night({ isTest: true })], alerts }).messages.length, 0);
+    assert.equal(plan({ alerts, testInstanceIds: new Set(["prj_a"]) }).messages.length, 0);
+    assert.equal(plan({ nights: [night({ closed: true, state: "ended" })], alerts }).messages.length, 0);
+    // Ni las de una noche que no está en el tablero.
+    assert.equal(plan({ nights: [], alerts }).messages.length, 0);
   });
 });
 
