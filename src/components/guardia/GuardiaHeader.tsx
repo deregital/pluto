@@ -36,12 +36,7 @@ export default function GuardiaHeader({ showTests }: { showTests: boolean }) {
           </p>
         )}
         <TestsToggle checked={showTests} />
-        <Button
-          variant="outline"
-          onClick={readAgenda}
-          disabled={isSyncing}
-          title="La agenda se lee sola cada 2 horas. Con esto se lee ahora."
-        >
+        <Button variant="outline" onClick={readAgenda} disabled={isSyncing}>
           <RefreshCw className={isSyncing ? "animate-spin" : undefined} />
           Leer agenda
         </Button>
